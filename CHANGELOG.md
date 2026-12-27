@@ -2,12 +2,13 @@
 
 All notable changes to **BOLT BRAWL** are documented in this file.
 
-## Phase 4 — Production Readiness & Documentation
-- Added IP-based HTTP rate limiting (`/api/register`, `/api/login`, `/api/profile*`) and Socket.IO proxy keep-alive settings.
-- Added persisted random fallback token secret (`server/data/.secret`) and graceful `SIGTERM`/`SIGINT` shutdown.
-- Fixed reconnect grace-period preservation when the last human disconnects, updated client `localPlayerId` on reconnect, and added draw/tie match handling.
-- Memoized HUD leaderboard, kill feed, and match-end standings DOM updates.
-- Added `.env.example`, `DEPLOYMENT.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `tests/phase4.test.ts`, and 3D asset preparation docs (`assets/3d/README.md`).
+## Phase 4 — 3D Upgrade (Three.js + Blender Pipeline) & Production Readiness
+- Integrated Three.js WebGL 3D rendering (`SceneManager`, `ArenaRenderer3D`, `AssetPipeline`) with automatic 2D Canvas fallback and a Settings renderer toggle.
+- Added articulated 3D PBR robot rigs (`Vortex Spinner`, `Hydra Flipper`, `Rail-MK4 Shooter`) with weapon animations, hit flashes, overhead nameplates/HP bars, and Blender Python export script (`assets/3d/scripts/generate_robots.py`).
+- Upgraded all 4 arenas in 3D with arena-specific lighting, rotating hazards, pulsing kinetic bumpers, KOTA control zone, and pooled instanced 3D particles/shockwaves/scorch decals (`Effects3DManager`).
+- Added IP-based HTTP rate limiting (`/api/register`, `/api/login`, `/api/profile*`), Socket.IO proxy keep-alive settings, persisted random token secret, and graceful shutdown.
+- Fixed reconnect grace-period preservation, client `localPlayerId` on reconnect, draw/tie handling, and memoized HUD DOM updates.
+- Added `tests/phase4.test.ts` and `tests/render3d.test.ts`, plus Vite `three` vendor chunk splitting.
 
 ## Phase 3 — Competitive Multiplayer, Modes, Mobile & Progression
 - Added multi-touch mobile virtual movement joystick, aim pad, `FIRE`, and `SURGE` controls.

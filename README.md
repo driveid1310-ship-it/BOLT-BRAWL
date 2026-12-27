@@ -48,7 +48,7 @@ Players pilot heavy mechanical combat robots across industrial arenas with mass-
 
 ## Technology Stack
 
-- **Frontend**: TypeScript, HTML5 Canvas, Vite, Web Audio API, Socket.IO Client
+- **Frontend**: TypeScript, Three.js (WebGL 3D with 2D HTML5 Canvas fallback), Vite, Web Audio API, Socket.IO Client
 - **Backend**: Node.js, Express, Socket.IO, TypeScript (`tsx` in dev, `tsc` for production)
 - **Persistence & Security**: Atomic JSON store (`server/data/profiles.json`), Node `crypto.scryptSync` + `timingSafeEqual`, HMAC-SHA256 session tokens, IP & socket rate limiting
 
@@ -170,17 +170,11 @@ Individual test suites:
 - `npx tsx --tsconfig client/tsconfig.json tests/multiplayer_security.test.ts`
 - `npx tsx --tsconfig client/tsconfig.json tests/phase3.test.ts`
 - `npx tsx --tsconfig client/tsconfig.json tests/phase4.test.ts`
+- `npx tsx --tsconfig client/tsconfig.json tests/render3d.test.ts`
 
 ---
 
 ## Current Status & Roadmap
 
 - **Phases 1–3**: Completed (core physics, 3 robots, 4 modes, 4 arenas, matchmaking, competitive ranking, profiles, free cosmetics, mobile touch controls, spectator mode).
-- **Phase 4 (Production Hardening)**: Completed (HTTP & Socket.IO rate limiting, reconnect & draw fixes, DOM memoization, deployment docs, regression suite).
-
-### Planned 3D Upgrade Roadmap (Not Yet Implemented)
-See [assets/3d/README.md](assets/3d/README.md) for Blender & GLB preparation guidelines.
-1. Three.js foundation and Blender asset integration.
-2. Robot models, weapons, materials and animations.
-3. 3D arenas, lighting, camera and combat effects.
-4. Multiplayer compatibility, optimization, QA and documentation.
+- **Phase 4 (Production Hardening & 3D Three.js Upgrade)**: Completed (Three.js WebGL 3D renderer with 2D Canvas fallback, articulated PBR robot models, 4 atmospheric 3D arenas, pooled instanced 3D combat effects, Blender `.glb` asset pipeline + Python generator script, rate limiting, and full QA suite). See [assets/3d/README.md](assets/3d/README.md) for Blender GLB export workflow.
