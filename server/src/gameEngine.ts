@@ -1,20 +1,30 @@
+import crypto from 'crypto';
+import { ARENAS, getArena } from '../../shared/arenas';
 import {
-  ARENA_HAZARDS,
   BOT_NAMES,
   GAME_CONFIG,
   ROBOT_CONFIGS,
 } from '../../shared/config';
+import { DEFAULT_COSMETICS } from '../../shared/cosmetics';
 import {
+  ArenaDefinition,
+  ArenaId,
   CombatEvent,
+  CosmeticLoadout,
+  GameMode,
   GameStateSnapshot,
   JoinAck,
+  KotaState,
   LeaderboardEntry,
+  MatchHighlight,
   MatchPhase,
   MatchSummary,
   PlayerInput,
   ProjectileSnapshot,
+  RankTier,
   RobotSnapshot,
   RobotType,
+  TeamId,
 } from '../../shared/types';
 import { BotEntity, computeBotInput } from './botAI';
 import {
@@ -26,15 +36,20 @@ import {
   rotateTowards,
 } from './physics';
 
-interface ServerRobot extends BotEntity {
+export interface ServerRobot extends BotEntity {
   nickname: string;
+  playerId?: string;
   isBot: boolean;
+  team: TeamId;
   mass: number;
   health: number;
   maxHealth: number;
   kills: number;
   deaths: number;
   damageDealt: number;
+  shotsFired: number;
+  shotsHit: number;
+  controlPoints: number;
   respawnAt: number;
   invulnerableUntil: number;
   input: PlayerInput;
@@ -47,11 +62,15 @@ interface ServerRobot extends BotEntity {
   lastHazardAt: number;
   lastInputAt: number;
   contactCooldowns: Map<string, number>;
+  cosmetics: CosmeticLoadout;
+  rankTier?: RankTier;
+  title?: string;
 }
 
 interface ServerProjectile {
   id: string;
   ownerId: string;
+  team: TeamId;
   x: number;
   y: number;
   vx: number;
@@ -62,6 +81,22 @@ interface ServerProjectile {
   distanceTraveled: number;
   maxRange: number;
   color: string;
+}
+
+export interface AddPlayerOptions {
+  playerId?: string;
+  team?: TeamId;
+  cosmetics?: CosmeticLoadout;
+  rankTier?: RankTier;
+  title?: string;
+}
+
+export interface GameEngineOptions {
+  roomId?: string;
+  mode?: GameMode;
+  arenaId?: ArenaId;
+  fillBots?: boolean;
+  onMatchEnd?: (summary: MatchSummary, robots: ServerRobot[]) => void;
 }
 
 const VALID_ROBOT_TYPES: RobotType[] = ['spinner', 'flipper', 'shooter'];
@@ -81,10 +116,17 @@ export function isValidRobotType(raw: unknown): raw is RobotType {
 
 /**
  * Authoritative game simulation running on the server at 30 Hz.
- * Handles mass/momentum physics, collisions, combat, hazards, AI bots, and match rounds.
+ * Supports Classic, Team Battle, Survival, and King of the Arena across multiple arenas.
  */
 export class GameEngine {
+  private roomId: string;
+  private mode: GameMode;
+  private arena: ArenaDefinition;
+  private fillBots: boolean;
+  private onMatchEnd?: (summary: MatchSummary, robots: ServerRobot[]) => void;
+
   private robots = new Map<string, ServerRobot>();
+  private spectators = new Set<string>();
   private projectiles: ServerProjectile[] = [];
   private events: CombatEvent[] = [];
   private tickCount = 0;
@@ -92,10 +134,47 @@ export class GameEngine {
   private nextProjId = 1;
 
   // Match Round State
+  private matchId = '';
   private phase: MatchPhase = 'countdown';
+  private matchStartedAt = 0;
   private phaseEndsAt = 0;
   private matchEndsAt = 0;
   private summary: MatchSummary | null = null;
+
+  // Mode-specific State
+  private teamScores = { red: 0, blue: 0 };
+  private survivalWave = 1;
+  private survivalWaveClearAt = 0;
+  private kotaControllerId: string | null = null;
+  private kotaControllerTeam: TeamId = null;
+  private kotaContested = false;
+  private kotaProgress = 0;
+
+  constructor(options: GameEngineOptions = {}) {
+    this.roomId = options.roomId ?? 'default';
+    this.mode = options.mode ?? 'classic';
+    this.arena = getArena(options.arenaId ?? 'foundry');
+    this.fillBots = options.fillBots ?? true;
+    this.onMatchEnd = options.onMatchEnd;
+  }
+
+  public getMode(): GameMode {
+    return this.mode;
+  }
+
+  public getArenaId(): ArenaId {
+    return this.arena.id;
+  }
+
+  public getPhase(): MatchPhase {
+    return this.phase;
+  }
+
+  public setConfig(mode: GameMode, arenaId: ArenaId, fillBots = true): void {
+    this.mode = mode;
+    this.arena = getArena(arenaId);
+    this.fillBots = fillBots;
+  }
 
   public getHumanCount(): number {
     let count = 0;
@@ -105,9 +184,29 @@ export class GameEngine {
     return count;
   }
 
-  public addPlayer(socketId: string, rawNickname: unknown, rawRobotType: unknown): JoinAck {
+  public getSpectatorCount(): number {
+    return this.spectators.size;
+  }
+
+  public addSpectator(socketId: string): boolean {
+    if (this.spectators.size >= GAME_CONFIG.MAX_SPECTATORS) return false;
+    if (this.robots.has(socketId)) return false;
+    this.spectators.add(socketId);
+    return true;
+  }
+
+  public removeSpectator(socketId: string): void {
+    this.spectators.delete(socketId);
+  }
+
+  public addPlayer(
+    socketId: string,
+    rawNickname: unknown,
+    rawRobotType: unknown,
+    opts: AddPlayerOptions = {}
+  ): JoinAck {
     if (this.robots.has(socketId)) {
-      return { ok: true, playerId: socketId };
+      return { ok: true, playerId: socketId, roomId: this.roomId };
     }
 
     if (this.getHumanCount() >= GAME_CONFIG.MAX_HUMAN_PLAYERS) {
@@ -123,19 +222,63 @@ export class GameEngine {
       this.startCountdown(now);
     }
 
-    const robot = this.createRobot(socketId, nickname, robotType, false, now);
+    let team: TeamId = opts.team ?? null;
+    if (this.mode === 'team' && !team) {
+      team = this.pickBalancedTeam();
+    } else if (this.mode === 'survival') {
+      team = 'red';
+    }
+
+    const robot = this.createRobot(socketId, nickname, robotType, false, now, {
+      ...opts,
+      team,
+    });
     this.robots.set(socketId, robot);
+    if (wasEmpty && this.mode === 'survival') {
+      this.spawnSurvivalWave(1, now);
+    }
     this.rebalanceBots(now);
 
-    return { ok: true, playerId: socketId };
+    return { ok: true, playerId: socketId, roomId: this.roomId };
   }
 
   public removePlayer(socketId: string): void {
     this.robots.delete(socketId);
+    this.spectators.delete(socketId);
     this.rebalanceBots(Date.now());
   }
 
+  public reclaimPlayer(oldSocketId: string, newSocketId: string): boolean {
+    const robot = this.robots.get(oldSocketId);
+    if (!robot || robot.isBot) return false;
+    this.robots.delete(oldSocketId);
+    robot.id = newSocketId;
+    this.robots.set(newSocketId, robot);
+    return true;
+  }
+
+  public hasPlayer(socketId: string): boolean {
+    return this.robots.has(socketId);
+  }
+
+  public resetForNewMatch(now = Date.now()): void {
+    this.startCountdown(now);
+    this.rebalanceBots(now);
+  }
+
+  private pickBalancedTeam(): 'red' | 'blue' {
+    let red = 0;
+    let blue = 0;
+    for (const r of this.robots.values()) {
+      if (r.team === 'red') red++;
+      else if (r.team === 'blue') blue++;
+    }
+    return red <= blue ? 'red' : 'blue';
+  }
+
   public handleInput(socketId: string, raw: unknown): void {
+    // Spectators cannot send game inputs
+    if (this.spectators.has(socketId)) return;
     const robot = this.robots.get(socketId);
     if (!robot || robot.isBot || !raw || typeof raw !== 'object') return;
 
@@ -157,40 +300,176 @@ export class GameEngine {
       right: Boolean(data.right),
       aimAngle,
       attacking: Boolean(data.attacking),
+      special: Boolean(data.special),
       seq: typeof data.seq === 'number' && Number.isFinite(data.seq) ? data.seq : 0,
     };
   }
 
+  private getMatchDurationMs(): number {
+    switch (this.mode) {
+      case 'team':
+        return GAME_CONFIG.TEAM_DURATION_MS;
+      case 'king':
+        return GAME_CONFIG.KOTA_DURATION_MS;
+      case 'survival':
+        return GAME_CONFIG.SURVIVAL_DURATION_MS;
+      default:
+        return GAME_CONFIG.MATCH_DURATION_MS;
+    }
+  }
+
   private startCountdown(now: number): void {
+    this.matchId = `m_${now}_${crypto.randomBytes(4).toString('hex')}`;
     this.phase = 'countdown';
     this.phaseEndsAt = now + GAME_CONFIG.COUNTDOWN_DURATION_MS;
-    this.matchEndsAt = this.phaseEndsAt + GAME_CONFIG.MATCH_DURATION_MS;
+    this.matchStartedAt = this.phaseEndsAt;
+    this.matchEndsAt = this.phaseEndsAt + this.getMatchDurationMs();
     this.summary = null;
     this.projectiles = [];
+    this.teamScores = { red: 0, blue: 0 };
+    this.survivalWave = 1;
+    this.survivalWaveClearAt = 0;
+    this.kotaControllerId = null;
+    this.kotaControllerTeam = null;
+    this.kotaContested = false;
+    this.kotaProgress = 0;
+
+    // Clear old survival bots so wave 1 spawns cleanly
+    if (this.mode === 'survival') {
+      for (const [id, r] of this.robots.entries()) {
+        if (r.isBot) this.robots.delete(id);
+      }
+    }
 
     for (const r of this.robots.values()) {
       r.kills = 0;
       r.deaths = 0;
       r.damageDealt = 0;
+      r.shotsFired = 0;
+      r.shotsHit = 0;
+      r.controlPoints = 0;
+      if (this.mode === 'survival' && !r.isBot) {
+        r.team = 'red';
+      }
       this.respawnRobot(r, now);
+    }
+
+    if (this.mode === 'survival' && this.getHumanCount() > 0) {
+      this.spawnSurvivalWave(1, now);
     }
   }
 
-  private endRound(reason: 'kills' | 'time', now: number): void {
+  private spawnSurvivalWave(wave: number, now: number): void {
+    const botCount = Math.min(8, 2 + wave);
+    for (let i = 0; i < botCount; i++) {
+      const botId = `bot-${this.nextBotId++}`;
+      const botType = VALID_ROBOT_TYPES[(wave + i) % VALID_ROBOT_TYPES.length];
+      const name = `W${wave}-${BOT_NAMES[(this.nextBotId + i) % BOT_NAMES.length]}`;
+      this.robots.set(
+        botId,
+        this.createRobot(botId, name, botType, true, now, { team: 'blue' })
+      );
+    }
+    this.events.push({
+      type: 'wave',
+      x: this.arena.width / 2,
+      y: this.arena.height / 2,
+      color: '#facc15',
+      message: `WAVE ${wave} INCOMING (${botCount} BOTS)`,
+    });
+  }
+
+  private endRound(reason: 'kills' | 'time' | 'score' | 'survival', now: number): void {
+    if (this.phase === 'ended') return;
     this.phase = 'ended';
     this.phaseEndsAt = now + GAME_CONFIG.MATCH_END_DURATION_MS;
     this.projectiles = [];
 
     const standings = this.buildLeaderboard();
     const top = standings[0];
+    let winnerTeam: TeamId = null;
+    let winnerName = top ? top.nickname : 'Nobody';
+
+    if (this.mode === 'team') {
+      winnerTeam = this.teamScores.red >= this.teamScores.blue ? 'red' : 'blue';
+      winnerName = winnerTeam === 'red' ? 'RED SQUAD' : 'BLUE SQUAD';
+    } else if (this.mode === 'survival') {
+      winnerTeam = 'red';
+      winnerName = `SURVIVED WAVE ${this.survivalWave}`;
+    }
+
+    const durationMs = Math.max(0, now - this.matchStartedAt);
+    const highlights = this.computeHighlights(standings);
+
     this.summary = {
+      matchId: this.matchId,
+      mode: this.mode,
+      arenaId: this.arena.id,
       winnerId: top ? top.id : null,
-      winnerName: top ? top.nickname : 'Nobody',
+      winnerName,
       winnerRobot: top ? top.robotType : 'spinner',
+      winnerTeam,
       reason,
+      durationMs,
+      teamScores: this.mode === 'team' ? { ...this.teamScores } : undefined,
+      survivalWave: this.mode === 'survival' ? this.survivalWave : undefined,
       standings,
+      ratingChanges: [],
+      highlights,
       nextRoundInMs: GAME_CONFIG.MATCH_END_DURATION_MS,
     };
+
+    if (this.onMatchEnd) {
+      this.onMatchEnd(this.summary, Array.from(this.robots.values()));
+    }
+  }
+
+  private computeHighlights(standings: LeaderboardEntry[]): MatchHighlight[] {
+    const highlights: MatchHighlight[] = [];
+    if (standings.length === 0) return highlights;
+
+    const topKills = [...standings].sort((a, b) => b.kills - a.kills)[0];
+    if (topKills && topKills.kills > 0) {
+      highlights.push({
+        label: 'Most Eliminations',
+        playerName: topKills.nickname,
+        value: `${topKills.kills} KILLS`,
+      });
+    }
+
+    const topDmg = [...standings].sort((a, b) => b.damageDealt - a.damageDealt)[0];
+    if (topDmg && topDmg.damageDealt > 0) {
+      highlights.push({
+        label: 'Heavy Hitter',
+        playerName: topDmg.nickname,
+        value: `${topDmg.damageDealt} DMG`,
+      });
+    }
+
+    const sharpshooter = [...standings]
+      .filter((s) => s.shotsFired >= 5)
+      .sort((a, b) => b.shotsHit / b.shotsFired - a.shotsHit / a.shotsFired)[0];
+    if (sharpshooter) {
+      const acc = Math.round((sharpshooter.shotsHit / sharpshooter.shotsFired) * 100);
+      highlights.push({
+        label: 'Sharpshooter',
+        playerName: sharpshooter.nickname,
+        value: `${acc}% ACC`,
+      });
+    }
+
+    if (this.mode === 'king') {
+      const king = [...standings].sort((a, b) => b.controlPoints - a.controlPoints)[0];
+      if (king && king.controlPoints > 0) {
+        highlights.push({
+          label: 'Zone Anchor',
+          playerName: king.nickname,
+          value: `${Math.round(king.controlPoints)} PTS`,
+        });
+      }
+    }
+
+    return highlights;
   }
 
   private createRobot(
@@ -198,20 +477,23 @@ export class GameEngine {
     nickname: string,
     robotType: RobotType,
     isBot: boolean,
-    now: number
+    now: number,
+    opts: AddPlayerOptions = {}
   ): ServerRobot {
     const cfg = ROBOT_CONFIGS[robotType];
     const occupied = Array.from(this.robots.values())
       .filter((r) => r.alive)
       .map((r) => ({ x: r.x, y: r.y, radius: r.radius }));
 
-    const spawn = findSafeSpawnPosition(cfg.radius, occupied);
+    const spawn = findSafeSpawnPosition(cfg.radius, occupied, this.arena);
 
     return {
       id,
       nickname,
+      playerId: opts.playerId,
       robotType,
       isBot,
+      team: opts.team ?? null,
       mass: cfg.mass,
       x: spawn.x,
       y: spawn.y,
@@ -224,6 +506,9 @@ export class GameEngine {
       kills: 0,
       deaths: 0,
       damageDealt: 0,
+      shotsFired: 0,
+      shotsHit: 0,
+      controlPoints: 0,
       alive: true,
       respawnAt: 0,
       invulnerableUntil: now + GAME_CONFIG.SPAWN_INVULNERABILITY_MS,
@@ -248,20 +533,35 @@ export class GameEngine {
       lastPosition: { x: spawn.x, y: spawn.y },
       strafeDir: Math.random() < 0.5 ? 1 : -1,
       strafeUntil: 0,
+      cosmetics: opts.cosmetics ?? { ...DEFAULT_COSMETICS },
+      rankTier: opts.rankTier,
+      title: opts.title,
     };
   }
 
   private rebalanceBots(now: number): void {
     const humanCount = this.getHumanCount();
-    if (humanCount === 0) {
-      for (const [id, r] of this.robots.entries()) {
-        if (r.isBot) this.robots.delete(id);
+    if (humanCount === 0 || !this.fillBots) {
+      if (this.mode !== 'survival' || humanCount === 0) {
+        for (const [id, r] of this.robots.entries()) {
+          if (r.isBot) this.robots.delete(id);
+        }
+        this.projectiles = [];
+        return;
       }
-      this.projectiles = [];
+    }
+
+    if (this.mode === 'survival') {
+      // Survival manages bots per wave
       return;
     }
 
-    const desiredBots = Math.max(0, GAME_CONFIG.TARGET_TOTAL_ENTITIES - humanCount);
+    const desiredTotal =
+      this.mode === 'team'
+        ? Math.max(GAME_CONFIG.TARGET_TOTAL_ENTITIES, humanCount + (humanCount % 2))
+        : GAME_CONFIG.TARGET_TOTAL_ENTITIES;
+
+    const desiredBots = Math.max(0, desiredTotal - humanCount);
     const currentBots = Array.from(this.robots.values()).filter((r) => r.isBot);
 
     if (currentBots.length < desiredBots) {
@@ -270,7 +570,8 @@ export class GameEngine {
         const botId = `bot-${this.nextBotId++}`;
         const botType = VALID_ROBOT_TYPES[Math.floor(Math.random() * VALID_ROBOT_TYPES.length)];
         const name = BOT_NAMES[(this.nextBotId + i) % BOT_NAMES.length];
-        this.robots.set(botId, this.createRobot(botId, name, botType, true, now));
+        const team: TeamId = this.mode === 'team' ? this.pickBalancedTeam() : null;
+        this.robots.set(botId, this.createRobot(botId, name, botType, true, now, { team }));
       }
     } else if (currentBots.length > desiredBots) {
       const toRemove = currentBots.length - desiredBots;
@@ -288,9 +589,10 @@ export class GameEngine {
     if (this.phase === 'countdown' && now >= this.phaseEndsAt) {
       this.phase = 'active';
     } else if (this.phase === 'active' && now >= this.matchEndsAt) {
-      this.endRound('time', now);
+      this.endRound(this.mode === 'survival' ? 'survival' : 'time', now);
     } else if (this.phase === 'ended' && now >= this.phaseEndsAt) {
       this.startCountdown(now);
+      this.rebalanceBots(now);
     }
 
     const allList = Array.from(this.robots.values());
@@ -303,16 +605,22 @@ export class GameEngine {
     }
 
     // 1. Respawns & AI input
+    const aiDifficulty = this.mode === 'survival' ? Math.min(1.25, 0.85 + this.survivalWave * 0.08) : 1.0;
     for (const robot of allList) {
       if (!robot.alive) {
-        if (now >= robot.respawnAt) {
+        // In survival mode, bots do not respawn mid-wave
+        if (!(this.mode === 'survival' && robot.isBot) && now >= robot.respawnAt) {
           this.respawnRobot(robot, now);
         }
         continue;
       }
 
       if (robot.isBot) {
-        robot.input = computeBotInput(robot, allList, now);
+        robot.input = computeBotInput(robot, allList, now, {
+          arena: this.arena,
+          mode: this.mode,
+          difficulty: aiDifficulty,
+        });
       }
     }
 
@@ -326,7 +634,7 @@ export class GameEngine {
       return this.buildSnapshot(now);
     }
 
-    // 2. Acceleration, Momentum, Turning Inertia, and Wall/Bumper Collisions
+    // 2. Acceleration, Momentum, Turning Inertia
     const dragFactor = Math.exp(-GAME_CONFIG.LINEAR_DRAG_PER_SEC * dtSec);
     for (const robot of allList) {
       if (!robot.alive) continue;
@@ -334,10 +642,8 @@ export class GameEngine {
       const cfg = ROBOT_CONFIGS[robot.robotType];
       const isAirborne = now < robot.airborneEndAt;
 
-      // Turning inertia
       robot.angle = rotateTowards(robot.angle, robot.input.aimAngle, cfg.turnRate * dtSec);
 
-      // Drive input acceleration (reduced while airborne)
       let moveX = (robot.input.right ? 1 : 0) - (robot.input.left ? 1 : 0);
       let moveY = (robot.input.down ? 1 : 0) - (robot.input.up ? 1 : 0);
       const inputLen = Math.hypot(moveX, moveY);
@@ -357,13 +663,11 @@ export class GameEngine {
       robot.vx += moveX * accel * dtSec;
       robot.vy += moveY * accel * dtSec;
 
-      // Apply tread ground friction when not airborne
       if (!isAirborne) {
         if (inputLen === 0) {
           robot.vx *= dragFactor;
           robot.vy *= dragFactor;
         } else {
-          // Light perpendicular/excess drag so top speed settles smoothly at maxSpeed
           const currentSpeed = Math.hypot(robot.vx, robot.vy);
           const maxSpd = cfg.moveSpeed * surgeMult;
           if (currentSpeed > maxSpd) {
@@ -380,20 +684,21 @@ export class GameEngine {
         robot.vy = 0;
       }
 
-      // Spinner rotational momentum
       if (robot.robotType === 'spinner') {
-        const targetSpin = now < robot.surgeUntil ? 1.55 : 0.85 + Math.min(0.25, Math.hypot(robot.vx, robot.vy) / 1200);
+        const targetSpin =
+          now < robot.surgeUntil
+            ? 1.55
+            : 0.85 + Math.min(0.25, Math.hypot(robot.vx, robot.vy) / 1200);
         robot.bladeSpin += (targetSpin - robot.bladeSpin) * Math.min(1, dtSec * 6);
       }
 
-      // Clamp velocity to prevent stacked-impulse instability
       const vel = { x: robot.vx, y: robot.vy };
       clampVelocity(vel, GAME_CONFIG.MAX_ROBOT_SPEED);
       robot.vx = vel.x;
       robot.vy = vel.y;
     }
 
-    // 3. Substepped Position Integration, Wall/Bumper & Robot-vs-Robot Collisions
+    // 3. Substepped Position Integration & Collisions
     const substeps = GAME_CONFIG.PHYSICS_SUBSTEPS;
     const subDt = dtSec / substeps;
     for (let s = 0; s < substeps; s++) {
@@ -403,7 +708,7 @@ export class GameEngine {
         robot.y += robot.vy * subDt;
 
         const vel = { x: robot.vx, y: robot.vy };
-        const col = resolveArenaCollisions(robot, vel, robot.radius);
+        const col = resolveArenaCollisions(robot, vel, robot.radius, this.arena);
         robot.vx = vel.x;
         robot.vy = vel.y;
 
@@ -426,7 +731,6 @@ export class GameEngine {
         }
       }
 
-      // Robot-vs-robot elastic impulse collisions
       for (let i = 0; i < allList.length; i++) {
         const a = allList[i];
         if (!a.alive) continue;
@@ -476,13 +780,13 @@ export class GameEngine {
             }
 
             const velA = { x: a.vx, y: a.vy };
-            resolveArenaCollisions(a, velA, a.radius);
+            resolveArenaCollisions(a, velA, a.radius, this.arena);
             clampVelocity(velA, GAME_CONFIG.MAX_ROBOT_SPEED);
             a.vx = velA.x;
             a.vy = velA.y;
 
             const velB = { x: b.vx, y: b.vy };
-            resolveArenaCollisions(b, velB, b.radius);
+            resolveArenaCollisions(b, velB, b.radius, this.arena);
             clampVelocity(velB, GAME_CONFIG.MAX_ROBOT_SPEED);
             b.vx = velB.x;
             b.vy = velB.y;
@@ -494,10 +798,9 @@ export class GameEngine {
     // 4. Floor Hazard Zones
     for (const robot of allList) {
       if (!robot.alive || now < robot.invulnerableUntil) continue;
-      // Airborne robots fly over floor hazards
       if (now < robot.airborneEndAt) continue;
 
-      for (const haz of ARENA_HAZARDS) {
+      for (const haz of this.arena.hazards) {
         if (Math.hypot(robot.x - haz.x, robot.y - haz.y) < haz.radius + robot.radius * 0.4) {
           if (now - robot.lastHazardAt >= GAME_CONFIG.HAZARD_TICK_INTERVAL_MS) {
             robot.lastHazardAt = now;
@@ -523,7 +826,7 @@ export class GameEngine {
       }
     }
 
-    // 5. Attacks (Spinner sawblade contact + primary attacks)
+    // 5. Attacks
     for (const robot of allList) {
       if (!robot.alive) continue;
 
@@ -539,7 +842,89 @@ export class GameEngine {
     // 6. Projectiles
     this.updateProjectiles(dtSec, allList, now);
 
+    // 7. Mode-specific updates (King of the Arena / Survival)
+    if (this.phase === 'active') {
+      if (this.mode === 'king') {
+        this.updateKota(dtSec, allList, now);
+      } else if (this.mode === 'survival') {
+        this.updateSurvival(now);
+      }
+    }
+
     return this.buildSnapshot(now);
+  }
+
+  private updateKota(dtSec: number, allList: ServerRobot[], now: number): void {
+    const zone = this.arena.controlZone;
+    const inside = allList.filter(
+      (r) => r.alive && Math.hypot(r.x - zone.x, r.y - zone.y) <= zone.radius
+    );
+
+    if (inside.length === 0) {
+      this.kotaControllerId = null;
+      this.kotaControllerTeam = null;
+      this.kotaContested = false;
+      this.kotaProgress = Math.max(0, this.kotaProgress - dtSec * 0.5);
+      return;
+    }
+
+    if (inside.length === 1) {
+      const holder = inside[0];
+      this.kotaControllerId = holder.id;
+      this.kotaControllerTeam = holder.team;
+      this.kotaContested = false;
+      this.kotaProgress = Math.min(1, this.kotaProgress + dtSec * 1.2);
+      if (this.kotaProgress >= 1) {
+        holder.controlPoints += GAME_CONFIG.KOTA_POINTS_PER_SEC * dtSec;
+        if (holder.controlPoints >= GAME_CONFIG.KOTA_POINT_TARGET) {
+          this.endRound('score', now);
+        }
+      }
+    } else {
+      // Multiple robots inside zone: contested!
+      this.kotaContested = true;
+      this.kotaControllerId = null;
+      this.kotaControllerTeam = null;
+    }
+  }
+
+  private updateSurvival(now: number): void {
+    const humans = Array.from(this.robots.values()).filter((r) => !r.isBot);
+    const aliveHumans = humans.filter((r) => r.alive);
+    if (humans.length > 0 && aliveHumans.length === 0) {
+      this.endRound('survival', now);
+      return;
+    }
+
+    const aliveBots = Array.from(this.robots.values()).filter((r) => r.isBot && r.alive);
+    if (aliveBots.length === 0) {
+      if (this.survivalWaveClearAt === 0) {
+        this.survivalWaveClearAt = now + 2200;
+        // Remove dead wave bots
+        for (const [id, r] of this.robots.entries()) {
+          if (r.isBot && !r.alive) this.robots.delete(id);
+        }
+      } else if (now >= this.survivalWaveClearAt) {
+        this.survivalWaveClearAt = 0;
+        this.survivalWave += 1;
+        // Heal surviving humans & respawn downed allies
+        for (const h of humans) {
+          if (!h.alive) {
+            this.respawnRobot(h, now);
+          } else {
+            h.health = Math.min(h.maxHealth, h.health + Math.round(h.maxHealth * 0.35));
+          }
+        }
+        this.spawnSurvivalWave(this.survivalWave, now);
+      }
+    }
+  }
+
+  private areAllies(a: ServerRobot | null, b: ServerRobot): boolean {
+    if (!a) return false;
+    if (a.id === b.id) return true;
+    if (a.team && b.team && a.team === b.team) return true;
+    return false;
   }
 
   private processSpinnerContact(
@@ -554,6 +939,7 @@ export class GameEngine {
 
     for (const target of allRobots) {
       if (target.id === spinner.id || !target.alive) continue;
+      if (this.areAllies(spinner, target)) continue;
       if (now < target.invulnerableUntil) continue;
 
       const dist = Math.hypot(target.x - spinner.x, target.y - spinner.y);
@@ -561,7 +947,6 @@ export class GameEngine {
         const nextAllowed = spinner.contactCooldowns.get(target.id) ?? 0;
         if (now >= nextAllowed) {
           spinner.contactCooldowns.set(target.id, now + contactCd);
-          // Heavy contact slightly dips blade RPM for physical feedback
           spinner.bladeSpin = Math.max(0.45, spinner.bladeSpin - 0.18);
 
           const dmg = isSurging ? Math.round(cfg.damage * 1.25) : cfg.damage;
@@ -595,9 +980,9 @@ export class GameEngine {
       const range = cfg.attackRange ?? 98;
       const halfArc = (cfg.attackArcRad ?? Math.PI * 0.6) / 2;
 
-      // Slight forward hydraulic lunge
       attacker.vx += Math.cos(attacker.angle) * (cfg.recoilImpulse / attacker.mass);
       attacker.vy += Math.sin(attacker.angle) * (cfg.recoilImpulse / attacker.mass);
+      attacker.shotsFired += 1;
 
       this.events.push({
         type: 'flip',
@@ -608,8 +993,10 @@ export class GameEngine {
         attackerId: attacker.id,
       });
 
+      let hitAny = false;
       for (const target of allRobots) {
         if (target.id === attacker.id || !target.alive) continue;
+        if (this.areAllies(attacker, target)) continue;
         if (now < target.invulnerableUntil) continue;
 
         const dx = target.x - attacker.x;
@@ -620,6 +1007,7 @@ export class GameEngine {
         const angleToTarget = Math.atan2(dy, dx);
         const angleDiff = Math.abs(normalizeAngle(angleToTarget - attacker.angle));
         if (angleDiff <= halfArc) {
+          hitAny = true;
           this.applyDamage(
             attacker,
             target,
@@ -631,6 +1019,7 @@ export class GameEngine {
           );
         }
       }
+      if (hitAny) attacker.shotsHit += 1;
       return;
     }
 
@@ -640,9 +1029,9 @@ export class GameEngine {
       const px = attacker.x + Math.cos(attacker.angle) * muzzleDist;
       const py = attacker.y + Math.sin(attacker.angle) * muzzleDist;
 
-      // Physical recoil impulse opposite aim direction
       attacker.vx -= Math.cos(attacker.angle) * (cfg.recoilImpulse / attacker.mass);
       attacker.vy -= Math.sin(attacker.angle) * (cfg.recoilImpulse / attacker.mass);
+      attacker.shotsFired += 1;
 
       this.events.push({
         type: 'shoot',
@@ -656,6 +1045,7 @@ export class GameEngine {
       this.projectiles.push({
         id: `p-${this.nextProjId++}`,
         ownerId: attacker.id,
+        team: attacker.team,
         x: px,
         y: py,
         vx: Math.cos(attacker.angle) * speed,
@@ -694,7 +1084,7 @@ export class GameEngine {
           break;
         }
 
-        if (overlapsAnyWall(proj.x, proj.y, proj.radius)) {
+        if (overlapsAnyWall(proj.x, proj.y, proj.radius, this.arena)) {
           this.events.push({
             type: 'wall_hit',
             x: proj.x,
@@ -708,11 +1098,13 @@ export class GameEngine {
 
         for (const target of allRobots) {
           if (!target.alive || target.id === proj.ownerId) continue;
+          if (proj.team && target.team && proj.team === target.team) continue;
           if (now < target.invulnerableUntil) continue;
 
           const dist = Math.hypot(target.x - proj.x, target.y - proj.y);
           if (dist <= target.radius + proj.radius) {
             const attacker = this.robots.get(proj.ownerId);
+            if (attacker) attacker.shotsHit += 1;
             const angle = Math.atan2(proj.vy, proj.vx);
             this.applyDamage(
               attacker ?? null,
@@ -750,7 +1142,6 @@ export class GameEngine {
     target.health = Math.max(0, target.health - damage);
     target.lastHitAt = now;
 
-    // Mass-scaled knockback impulse
     const impulse = knockback / target.mass;
     target.vx += Math.cos(angle) * impulse;
     target.vy += Math.sin(angle) * impulse;
@@ -783,6 +1174,9 @@ export class GameEngine {
 
       if (attacker && attacker.id !== target.id) {
         attacker.kills += 1;
+        if (this.mode === 'team' && attacker.team) {
+          this.teamScores[attacker.team] += 1;
+        }
       }
 
       this.events.push({
@@ -797,8 +1191,16 @@ export class GameEngine {
         weaponType: attacker?.robotType,
       });
 
-      if (attacker && attacker.kills >= GAME_CONFIG.MATCH_KILL_TARGET && this.phase === 'active') {
-        this.endRound('kills', now);
+      if (this.phase === 'active') {
+        if (this.mode === 'classic' && attacker && attacker.kills >= GAME_CONFIG.MATCH_KILL_TARGET) {
+          this.endRound('kills', now);
+        } else if (
+          this.mode === 'team' &&
+          (this.teamScores.red >= GAME_CONFIG.TEAM_KILL_TARGET ||
+            this.teamScores.blue >= GAME_CONFIG.TEAM_KILL_TARGET)
+        ) {
+          this.endRound('kills', now);
+        }
       }
     }
   }
@@ -808,7 +1210,7 @@ export class GameEngine {
       .filter((r) => r.alive && r.id !== robot.id)
       .map((r) => ({ x: r.x, y: r.y, radius: r.radius }));
 
-    const pos = findSafeSpawnPosition(robot.radius, occupied);
+    const pos = findSafeSpawnPosition(robot.radius, occupied, this.arena);
     robot.x = pos.x;
     robot.y = pos.y;
     robot.vx = 0;
@@ -830,12 +1232,29 @@ export class GameEngine {
         nickname: r.nickname,
         robotType: r.robotType,
         isBot: r.isBot,
+        team: r.team,
         kills: r.kills,
         deaths: r.deaths,
         damageDealt: Math.round(r.damageDealt),
+        shotsFired: r.shotsFired,
+        shotsHit: r.shotsHit,
+        controlPoints: Math.round(r.controlPoints),
+        rankTier: r.rankTier,
+        title: r.title,
       });
     }
-    list.sort((a, b) => b.kills - a.kills || b.damageDealt - a.damageDealt || a.deaths - b.deaths);
+    if (this.mode === 'king') {
+      list.sort(
+        (a, b) =>
+          b.controlPoints - a.controlPoints ||
+          b.kills - a.kills ||
+          b.damageDealt - a.damageDealt
+      );
+    } else {
+      list.sort(
+        (a, b) => b.kills - a.kills || b.damageDealt - a.damageDealt || a.deaths - b.deaths
+      );
+    }
     return list;
   }
 
@@ -853,6 +1272,7 @@ export class GameEngine {
         nickname: r.nickname,
         robotType: r.robotType,
         isBot: r.isBot,
+        team: r.team,
         x: Math.round(r.x * 10) / 10,
         y: Math.round(r.y * 10) / 10,
         vx: Math.round(r.vx),
@@ -863,6 +1283,9 @@ export class GameEngine {
         kills: r.kills,
         deaths: r.deaths,
         damageDealt: Math.round(r.damageDealt),
+        shotsFired: r.shotsFired,
+        shotsHit: r.shotsHit,
+        controlPoints: Math.round(r.controlPoints),
         alive: r.alive,
         respawnAt: r.respawnAt,
         lastAttackAt: r.lastAttackAt,
@@ -870,12 +1293,15 @@ export class GameEngine {
         bladeSpin: Math.round(r.bladeSpin * 100) / 100,
         airborne: Math.round(airborne * 100) / 100,
         lastHitAt: r.lastHitAt,
+        cosmetics: r.cosmetics,
+        rankTier: r.rankTier,
       });
     }
 
     const projectiles: ProjectileSnapshot[] = this.projectiles.map((p) => ({
       id: p.id,
       ownerId: p.ownerId,
+      team: p.team,
       x: Math.round(p.x * 10) / 10,
       y: Math.round(p.y * 10) / 10,
       vx: p.vx,
@@ -884,17 +1310,43 @@ export class GameEngine {
       color: p.color,
     }));
 
+    const kota: KotaState | undefined =
+      this.mode === 'king'
+        ? {
+            x: this.arena.controlZone.x,
+            y: this.arena.controlZone.y,
+            radius: this.arena.controlZone.radius,
+            controllerId: this.kotaControllerId,
+            controllerTeam: this.kotaControllerTeam,
+            contested: this.kotaContested,
+            progress: Math.round(this.kotaProgress * 100) / 100,
+          }
+        : undefined;
+
+    const survivalEnemiesRemaining =
+      this.mode === 'survival'
+        ? Array.from(this.robots.values()).filter((r) => r.isBot && r.alive).length
+        : undefined;
+
     return {
       serverTime: now,
       tick: this.tickCount,
+      roomId: this.roomId,
+      mode: this.mode,
+      arenaId: this.arena.id,
       phase: this.phase,
       phaseEndsAt: this.phaseEndsAt,
       matchTimeRemainingMs:
         this.phase === 'active'
           ? Math.max(0, this.matchEndsAt - now)
           : this.phase === 'countdown'
-          ? GAME_CONFIG.MATCH_DURATION_MS
+          ? this.getMatchDurationMs()
           : 0,
+      teamScores: this.mode === 'team' ? { ...this.teamScores } : undefined,
+      survivalWave: this.mode === 'survival' ? this.survivalWave : undefined,
+      survivalEnemiesRemaining,
+      kota,
+      spectatorCount: this.spectators.size,
       robots,
       projectiles,
       events: this.events,
