@@ -666,6 +666,7 @@ export class RoomManager {
       // Hold slot during reconnect grace period
       player.connected = false;
       player.disconnectedAt = Date.now();
+      room.lastActiveAt = Date.now();
       const dcKey = `dc_${player.reconnectToken}`;
       room.players.delete(socketId);
       room.players.set(dcKey, player);
@@ -776,10 +777,14 @@ export class RoomManager {
 
       const activeHumans = Array.from(room.players.values()).filter((p) => p.connected).length;
       if (activeHumans === 0 && room.spectators.size === 0) {
-        if (now - room.lastActiveAt > 15_000) {
+        if (now - room.lastActiveAt > GAME_CONFIG.RECONNECT_GRACE_MS) {
           this.deleteRoom(room.roomId);
         }
         continue;
+      }
+
+      if (activeHumans > 0) {
+        room.lastActiveAt = now;
       }
 
       if (room.status === 'playing') {

@@ -26,9 +26,27 @@ interface PersistedDatabase {
   processedMatchIds: string[];
 }
 
-const TOKEN_SECRET =
-  process.env.BOLT_BRAWL_SECRET ||
-  crypto.createHash('sha256').update(`bolt-brawl-local-${process.cwd()}`).digest('hex');
+function loadOrCreateSecret(): string {
+  if (process.env.BOLT_BRAWL_SECRET && process.env.BOLT_BRAWL_SECRET.length >= 16) {
+    return process.env.BOLT_BRAWL_SECRET;
+  }
+  const secretPath = path.resolve(process.cwd(), 'server/data/.secret');
+  try {
+    if (fs.existsSync(secretPath)) {
+      const existing = fs.readFileSync(secretPath, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const dir = path.dirname(secretPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretPath, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const TOKEN_SECRET = loadOrCreateSecret();
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_-]{3,16}$/;
 

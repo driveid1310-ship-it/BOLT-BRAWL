@@ -11,6 +11,7 @@ import { RoomManager } from './roomManager';
 const PORT = Number(process.env.PORT) || 3001;
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '32kb' }));
 
 const server = http.createServer(app);
@@ -20,10 +21,42 @@ const io = new Server(server, {
     origin: '*',
     methods: ['GET', 'POST'],
   },
+  pingTimeout: 20000,
+  pingInterval: 10000,
 });
 
 const profileStore = new ProfileStore(process.env.BOLT_BRAWL_PROFILES_PATH);
 const roomManager = new RoomManager(profileStore);
+
+// HTTP IP rate limiter (prevents auth brute-force & API abuse)
+const httpRateMap = new Map<string, { count: number; resetAt: number }>();
+function rateLimitMiddleware(maxPerMin: number): express.RequestHandler {
+  return (req, res, next) => {
+    const now = Date.now();
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${ip}:${maxPerMin}`;
+    const entry = httpRateMap.get(key);
+    if (!entry || now >= entry.resetAt) {
+      httpRateMap.set(key, { count: 1, resetAt: now + 60_000 });
+      next();
+      return;
+    }
+    entry.count += 1;
+    if (entry.count > maxPerMin) {
+      res.status(429).json({ ok: false, error: 'Too many requests. Please try again shortly.' });
+      return;
+    }
+    next();
+  };
+}
+
+// Periodically prune stale HTTP rate-limit entries
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of httpRateMap.entries()) {
+    if (now >= v.resetAt) httpRateMap.delete(k);
+  }
+}, 60_000).unref();
 
 // Per-socket control event rate limiter (prevents lobby/room event flooding)
 const socketRateMap = new Map<string, { count: number; resetAt: number }>();
@@ -47,14 +80,17 @@ function extractBearerToken(req: express.Request): string | null {
 }
 
 app.get('/health', (_req, res) => {
+  const mem = process.memoryUsage();
   res.json({
     ok: true,
+    uptimeSec: Math.round(process.uptime()),
     players: roomManager.getTotalActiveHumans(),
     rooms: roomManager.getRoomCount(),
+    memoryMb: Math.round(mem.rss / 1024 / 1024),
   });
 });
 
-app.post('/api/register', (req, res) => {
+app.post('/api/register', rateLimitMiddleware(15), (req, res) => {
   const { username, password } = req.body ?? {};
   const result = profileStore.register(username, password);
   if (!result.ok) {
@@ -64,7 +100,7 @@ app.post('/api/register', (req, res) => {
   res.json(result);
 });
 
-app.post('/api/login', (req, res) => {
+app.post('/api/login', rateLimitMiddleware(20), (req, res) => {
   const { username, password } = req.body ?? {};
   const result = profileStore.login(username, password);
   if (!result.ok) {
@@ -74,7 +110,7 @@ app.post('/api/login', (req, res) => {
   res.json(result);
 });
 
-app.get('/api/profile', (req, res) => {
+app.get('/api/profile', rateLimitMiddleware(120), (req, res) => {
   const token = extractBearerToken(req);
   const profile = profileStore.getProfileByToken(token);
   if (!profile) {
@@ -297,7 +333,7 @@ io.on('connection', (socket) => {
 
 // Authoritative fixed-rate simulation loop (30 Hz)
 const FIXED_DT_SEC = GAME_CONFIG.TICK_INTERVAL_MS / 1000;
-setInterval(() => {
+const simInterval = setInterval(() => {
   const now = Date.now();
 
   // Process matchmaking queue
@@ -327,3 +363,17 @@ setInterval(() => {
 server.listen(PORT, () => {
   console.log(`[BOLT BRAWL] Server listening on http://localhost:${PORT}`);
 });
+
+function gracefulShutdown(signal: string): void {
+  console.log(`[BOLT BRAWL] Received ${signal}, shutting down gracefully...`);
+  clearInterval(simInterval);
+  io.close(() => {
+    server.close(() => {
+      process.exit(0);
+    });
+  });
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));

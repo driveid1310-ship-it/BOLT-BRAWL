@@ -3,3 +3,7 @@ dist/
 client/dist/
 *.log
 .DS_Store
+
+server/data/
+.env
+.env.local

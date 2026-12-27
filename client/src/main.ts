@@ -129,6 +129,7 @@ const leaderboardList = document.getElementById('leaderboard-list') as HTMLUList
 const killFeedEl = document.getElementById('kill-feed') as HTMLDivElement;
 const countdownOverlay = document.getElementById('countdown-overlay') as HTMLDivElement;
 const countdownNumber = document.getElementById('countdown-number') as HTMLDivElement;
+const connectionBanner = document.getElementById('connection-banner') as HTMLDivElement;
 const respawnOverlay = document.getElementById('respawn-overlay') as HTMLDivElement;
 const respawnTimer = document.getElementById('respawn-timer') as HTMLParagraphElement;
 
@@ -185,6 +186,9 @@ let lastCountdownSec = -1;
 let fightBannerUntil = 0;
 let queueStartAt = 0;
 let queueTimerId = 0;
+let lastLeaderboardKey = '';
+let lastRenderedSummaryId = '';
+let lastKillFeedKey = '';
 
 // Spectator camera state
 let specFollowIndex = 0;
@@ -387,11 +391,19 @@ function ensureSocket(): Socket {
     updateHud(snapshot);
   });
 
+  socket.on('disconnect', () => {
+    if (isPlaying) {
+      connectionBanner.hidden = false;
+    }
+  });
+
   socket.on('connect', () => {
+    connectionBanner.hidden = true;
     if (isPlaying && currentReconnectToken && !isSpectating) {
       socket?.emit('reconnect_session', currentReconnectToken, (res: { ok: boolean }) => {
-        if (!res?.ok) {
-          // Reconnect window expired
+        if (res?.ok) {
+          localPlayerId = socket?.id ?? null;
+        } else {
           leaveMatchToHome();
         }
       });
@@ -810,6 +822,9 @@ function addKillFeedItem(text: string): void {
 function renderKillFeed(): void {
   const now = performance.now();
   killFeedItems = killFeedItems.filter((item) => item.expiresAt > now);
+  const key = killFeedItems.map((i) => i.text).join('|');
+  if (key === lastKillFeedKey) return;
+  lastKillFeedKey = key;
   killFeedEl.innerHTML = '';
   for (const item of killFeedItems) {
     const div = document.createElement('div');
@@ -891,75 +906,86 @@ function updateHud(snap: GameStateSnapshot): void {
     respawnOverlay.hidden = true;
   }
 
-  // In-game leaderboard
-  leaderboardList.innerHTML = '';
-  for (const entry of snap.leaderboard.slice(0, 6)) {
-    const li = document.createElement('li');
-    li.className = entry.id === localPlayerId ? 'me' : '';
-    const scoreText =
-      snap.mode === 'king' ? `${entry.controlPoints}p` : `${entry.kills}K`;
-    li.innerHTML = `
-      <span class="lb-name">${escapeHtml(entry.nickname)}</span>
-      <span class="lb-score">${scoreText}</span>
-    `;
-    leaderboardList.appendChild(li);
+  // In-game leaderboard (memoized to avoid 30 Hz DOM rebuilds)
+  const top6 = snap.leaderboard.slice(0, 6);
+  const lbKey = top6
+    .map((e) => `${e.id}:${e.nickname}:${snap.mode === 'king' ? e.controlPoints : e.kills}`)
+    .join('|');
+  if (lbKey !== lastLeaderboardKey) {
+    lastLeaderboardKey = lbKey;
+    leaderboardList.innerHTML = '';
+    for (const entry of top6) {
+      const li = document.createElement('li');
+      li.className = entry.id === localPlayerId ? 'me' : '';
+      const scoreText =
+        snap.mode === 'king' ? `${entry.controlPoints}p` : `${entry.kills}K`;
+      li.innerHTML = `
+        <span class="lb-name">${escapeHtml(entry.nickname)}</span>
+        <span class="lb-score">${scoreText}</span>
+      `;
+      leaderboardList.appendChild(li);
+    }
   }
 
   // Match-End Summary
   if (snap.phase === 'ended' && snap.summary) {
     matchEndOverlay.hidden = false;
-    const isWin =
-      snap.summary.mode === 'team'
-        ? me?.team === snap.summary.winnerTeam
-        : snap.summary.winnerId === localPlayerId;
-    matchEndTitle.textContent = isSpectating
-      ? 'MATCH COMPLETE'
-      : isWin
-      ? 'VICTORY'
-      : 'ROUND COMPLETE';
-    matchEndSubtitle.textContent = `${snap.summary.winnerName} • ${Math.round(snap.summary.durationMs / 1000)}s`;
+    if (lastRenderedSummaryId !== snap.summary.matchId) {
+      lastRenderedSummaryId = snap.summary.matchId;
+      const isWin =
+        snap.summary.mode === 'team'
+          ? me?.team === snap.summary.winnerTeam
+          : snap.summary.winnerId === localPlayerId;
+      matchEndTitle.textContent = isSpectating
+        ? 'MATCH COMPLETE'
+        : isWin
+        ? 'VICTORY'
+        : 'ROUND COMPLETE';
+      matchEndSubtitle.textContent = `${snap.summary.winnerName} • ${Math.round(snap.summary.durationMs / 1000)}s`;
 
-    matchHighlightsEl.innerHTML = snap.summary.highlights
-      .map(
-        (h) =>
-          `<div class="highlight-pill"><strong>${escapeHtml(h.label)}:</strong> ${escapeHtml(h.playerName)} (${escapeHtml(h.value)})</div>`
-      )
-      .join('');
+      matchHighlightsEl.innerHTML = snap.summary.highlights
+        .map(
+          (h) =>
+            `<div class="highlight-pill"><strong>${escapeHtml(h.label)}:</strong> ${escapeHtml(h.playerName)} (${escapeHtml(h.value)})</div>`
+        )
+        .join('');
 
-    const myChange = currentProfile
-      ? snap.summary.ratingChanges.find((c) => c.playerId === currentProfile!.playerId)
-      : undefined;
-    if (myChange) {
-      ratingDeltaBanner.hidden = false;
-      const sign = myChange.delta >= 0 ? '+' : '';
-      ratingDeltaBanner.textContent = `RATING: ${myChange.oldRating} → ${myChange.newRating} (${sign}${myChange.delta} SR) • ${myChange.newTier}`;
-    } else {
-      ratingDeltaBanner.hidden = true;
+      const myChange = currentProfile
+        ? snap.summary.ratingChanges.find((c) => c.playerId === currentProfile!.playerId)
+        : undefined;
+      if (myChange) {
+        ratingDeltaBanner.hidden = false;
+        const sign = myChange.delta >= 0 ? '+' : '';
+        ratingDeltaBanner.textContent = `RATING: ${myChange.oldRating} → ${myChange.newRating} (${sign}${myChange.delta} SR) • ${myChange.newTier}`;
+      } else {
+        ratingDeltaBanner.hidden = true;
+      }
+
+      standingsBody.innerHTML = '';
+      snap.summary.standings.forEach((entry: LeaderboardEntry, idx: number) => {
+        const acc =
+          entry.shotsFired > 0
+            ? `${Math.round((entry.shotsHit / entry.shotsFired) * 100)}%`
+            : '—';
+        const tr = document.createElement('tr');
+        if (entry.id === localPlayerId) tr.className = 'me-row';
+        tr.innerHTML = `
+          <td>${idx + 1}</td>
+          <td>${escapeHtml(entry.nickname)}</td>
+          <td>${ROBOT_CONFIGS[entry.robotType].displayName}</td>
+          <td>${entry.kills}</td>
+          <td>${entry.deaths}</td>
+          <td>${entry.damageDealt}</td>
+          <td>${acc}</td>
+        `;
+        standingsBody.appendChild(tr);
+      });
     }
-
-    standingsBody.innerHTML = '';
-    snap.summary.standings.forEach((entry: LeaderboardEntry, idx: number) => {
-      const acc =
-        entry.shotsFired > 0
-          ? `${Math.round((entry.shotsHit / entry.shotsFired) * 100)}%`
-          : '—';
-      const tr = document.createElement('tr');
-      if (entry.id === localPlayerId) tr.className = 'me-row';
-      tr.innerHTML = `
-        <td>${idx + 1}</td>
-        <td>${escapeHtml(entry.nickname)}</td>
-        <td>${ROBOT_CONFIGS[entry.robotType].displayName}</td>
-        <td>${entry.kills}</td>
-        <td>${entry.deaths}</td>
-        <td>${entry.damageDealt}</td>
-        <td>${acc}</td>
-      `;
-      standingsBody.appendChild(tr);
-    });
 
     const secLeft = Math.max(0, Math.ceil(snap.summary.nextRoundInMs / 1000));
     nextRoundTimer.textContent = `Next round in ${secLeft}s...`;
   } else {
+    lastRenderedSummaryId = '';
     matchEndOverlay.hidden = true;
   }
 
@@ -985,6 +1011,17 @@ window.addEventListener('resize', () => {
   updateTouchControlsState();
 });
 
+function resetInputs(): void {
+  keys.up = false;
+  keys.down = false;
+  keys.left = false;
+  keys.right = false;
+  mouseDown = false;
+  mobileControls.reset();
+}
+
+window.addEventListener('blur', resetInputs);
+
 window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'w' || k === 'arrowup') keys.up = true;
@@ -992,6 +1029,7 @@ window.addEventListener('keydown', (e) => {
   if (k === 'a' || k === 'arrowleft') keys.left = true;
   if (k === 'd' || k === 'arrowright') keys.right = true;
   if (k === 'escape' && isPlaying) {
+    resetInputs();
     pauseActions.hidden = false;
     settingsModal.hidden = !settingsModal.hidden;
   }

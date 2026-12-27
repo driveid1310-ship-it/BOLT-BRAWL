@@ -387,15 +387,36 @@ export class GameEngine {
 
     const standings = this.buildLeaderboard();
     const top = standings[0];
+    const second = standings[1];
+    let winnerId: string | null = top ? top.id : null;
     let winnerTeam: TeamId = null;
     let winnerName = top ? top.nickname : 'Nobody';
 
     if (this.mode === 'team') {
-      winnerTeam = this.teamScores.red >= this.teamScores.blue ? 'red' : 'blue';
-      winnerName = winnerTeam === 'red' ? 'RED SQUAD' : 'BLUE SQUAD';
+      if (this.teamScores.red === this.teamScores.blue) {
+        winnerTeam = null;
+        winnerId = null;
+        winnerName = 'DRAW MATCH';
+      } else {
+        winnerTeam = this.teamScores.red > this.teamScores.blue ? 'red' : 'blue';
+        winnerName = winnerTeam === 'red' ? 'RED SQUAD' : 'BLUE SQUAD';
+      }
     } else if (this.mode === 'survival') {
       winnerTeam = 'red';
       winnerName = `SURVIVED WAVE ${this.survivalWave}`;
+    } else if (
+      top &&
+      second &&
+      ((this.mode === 'classic' &&
+        top.kills === second.kills &&
+        top.damageDealt === second.damageDealt &&
+        top.deaths === second.deaths) ||
+        (this.mode === 'king' &&
+          top.controlPoints === second.controlPoints &&
+          top.kills === second.kills))
+    ) {
+      winnerId = null;
+      winnerName = 'DRAW MATCH';
     }
 
     const durationMs = Math.max(0, now - this.matchStartedAt);
@@ -405,7 +426,7 @@ export class GameEngine {
       matchId: this.matchId,
       mode: this.mode,
       arenaId: this.arena.id,
-      winnerId: top ? top.id : null,
+      winnerId,
       winnerName,
       winnerRobot: top ? top.robotType : 'spinner',
       winnerTeam,

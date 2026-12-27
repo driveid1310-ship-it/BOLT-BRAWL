@@ -1388,3 +1388,22 @@ kbd {
     height: 98px;
   }
 }
+
+.connection-banner {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.9);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  z-index: 40;
+}
+
+.connection-banner[hidden] {
+  display: none;
+}

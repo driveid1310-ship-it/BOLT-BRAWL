@@ -11,7 +11,7 @@
     "build:client": "vite build --config client/vite.config.ts",
     "build:server": "tsc -p server/tsconfig.json",
     "start": "node dist/server/src/index.js",
-    "test": "tsx tests/physics.test.ts && tsx tests/balance.test.ts && tsx --tsconfig client/tsconfig.json tests/multiplayer_security.test.ts && tsx --tsconfig client/tsconfig.json tests/phase3.test.ts"
+    "test": "tsx tests/physics.test.ts && tsx tests/balance.test.ts && tsx --tsconfig client/tsconfig.json tests/multiplayer_security.test.ts && tsx --tsconfig client/tsconfig.json tests/phase3.test.ts && tsx --tsconfig client/tsconfig.json tests/phase4.test.ts"
   },
   "dependencies": {
     "express": "^4.21.2",
