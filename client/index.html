@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BOLT BRAWL — Robot Battle Arena</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <!-- Home / Lobby Screen -->
+    <div id="home-screen" class="home-screen">
+      <div class="home-container">
+        <header class="hero">
+          <div class="badge">AUTHORITATIVE ARENA COMBAT</div>
+          <h1 class="game-title">BOLT <span>BRAWL</span></h1>
+          <p class="game-subtitle">
+            Heavy steel, real momentum, and high-impact robot combat.
+          </p>
+        </header>
+
+        <section class="lobby-card">
+          <div class="lobby-top-bar">
+            <div class="input-row">
+              <label for="nickname-input" class="field-label">CALLSIGN</label>
+              <input
+                id="nickname-input"
+                type="text"
+                maxlength="16"
+                placeholder="Enter nickname..."
+                autocomplete="off"
+              />
+            </div>
+            <button id="tutorial-btn" class="tutorial-btn" type="button">
+              ? HOW TO PLAY
+            </button>
+          </div>
+
+          <div class="section-label">SELECT YOUR CHASSIS</div>
+          <div id="robot-cards" class="robot-cards"></div>
+
+          <div class="controls-bar">
+            <div class="control-item"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive</div>
+            <div class="control-item"><kbd>MOUSE</kbd> Aim</div>
+            <div class="control-item"><kbd>LEFT CLICK</kbd> Attack</div>
+            <div class="control-item"><strong>HAZARDS:</strong> Knock enemies into grinder pits &amp; vents!</div>
+          </div>
+
+          <div id="join-error" class="join-error" hidden></div>
+
+          <button id="play-btn" class="play-btn" type="button">
+            ENTER ARENA
+          </button>
+        </section>
+      </div>
+
+      <!-- Tutorial Modal -->
+      <div id="tutorial-modal" class="modal-backdrop" hidden>
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2>COMBAT BRIEFING</h2>
+            <button id="close-tutorial-btn" class="leave-btn" type="button">CLOSE</button>
+          </div>
+          <div class="tutorial-grid">
+            <div class="tut-item">
+              <h3>1. Weight &amp; Momentum</h3>
+              <p>Robots have real mass and tread friction. Heavy bots like <strong>Hydra Flipper</strong> resist knockback and ram harder, while lighter bots accelerate and turn faster.</p>
+            </div>
+            <div class="tut-item">
+              <h3>2. Know Your Weapon</h3>
+              <p><strong>Vortex Spinner</strong> shreds on contact &amp; surges on click. <strong>Hydra Flipper</strong> launches foes airborne. <strong>Rail-MK4</strong> fires high-speed rail slugs with recoil.</p>
+            </div>
+            <div class="tut-item">
+              <h3>3. Arena Hazards &amp; Bumpers</h3>
+              <p>Orange grinder pits and blue plasma vents damage any grounded robot. Cyan kinetic posts rebound bots at high speed—use them to set up combos!</p>
+            </div>
+            <div class="tut-item">
+              <h3>4. Win Conditions</h3>
+              <p>First robot to <strong>10 kills</strong> or the highest score when the <strong>2:00</strong> round timer expires wins the match.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- In-Game Arena Screen -->
+    <div id="game-screen" class="game-screen" hidden>
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Top-Center Match Timer -->
+      <div id="match-timer-hud" class="hud-panel match-timer-hud">
+        <span id="match-timer-text" class="match-timer-text">02:00</span>
+        <span class="match-goal-text">FIRST TO 10 KILLS</span>
+      </div>
+
+      <!-- Top-Left Player HUD + Audio Controls -->
+      <div id="player-hud" class="hud-panel player-hud">
+        <div class="hud-top-row">
+          <span id="hud-name" class="hud-name">Player</span>
+          <span id="hud-kills" class="hud-kills">0 KILLS</span>
+        </div>
+        <div class="bar-track">
+          <div id="hud-hp-fill" class="bar-fill hp-fill"></div>
+          <span id="hud-hp-text" class="bar-text">100 / 100</span>
+        </div>
+        <div class="cooldown-row">
+          <span class="cooldown-label">ABILITY</span>
+          <div class="bar-track small">
+            <div id="hud-cd-fill" class="bar-fill cd-fill"></div>
+          </div>
+        </div>
+        <div class="audio-row">
+          <button id="mute-btn" class="audio-btn" type="button">SFX: ON</button>
+          <input id="volume-slider" type="range" min="0" max="100" value="55" aria-label="Sound volume" />
+        </div>
+      </div>
+
+      <!-- Top-Right Leaderboard & Kill Feed -->
+      <div class="top-right-stack">
+        <div class="hud-panel leaderboard-panel">
+          <div class="panel-header">
+            <span>LEADERBOARD</span>
+            <button id="leave-btn" class="leave-btn" type="button">LEAVE</button>
+          </div>
+          <ul id="leaderboard-list" class="leaderboard-list"></ul>
+        </div>
+        <div id="kill-feed" class="kill-feed"></div>
+      </div>
+
+      <!-- Bottom-Right Minimap -->
+      <div class="hud-panel minimap-panel">
+        <canvas id="minimap-canvas" width="188" height="141"></canvas>
+      </div>
+
+      <!-- Countdown Overlay -->
+      <div id="countdown-overlay" class="countdown-overlay" hidden>
+        <div id="countdown-number" class="countdown-number">3</div>
+      </div>
+
+      <!-- Respawn Overlay -->
+      <div id="respawn-overlay" class="respawn-overlay" hidden>
+        <div class="respawn-box">
+          <h2>CHASSIS DESTROYED</h2>
+          <p id="respawn-timer">Respawning in 3s...</p>
+        </div>
+      </div>
+
+      <!-- Match-End Summary Overlay -->
+      <div id="match-end-overlay" class="match-end-overlay" hidden>
+        <div class="match-end-card">
+          <div id="match-end-badge" class="badge">ROUND COMPLETE</div>
+          <h2 id="match-end-title" class="match-end-title">VICTORY</h2>
+          <p id="match-end-subtitle" class="match-end-subtitle"></p>
+          <table class="standings-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>PILOT</th>
+                <th>CHASSIS</th>
+                <th>KILLS</th>
+                <th>DEATHS</th>
+                <th>DMG</th>
+              </tr>
+            </thead>
+            <tbody id="standings-body"></tbody>
+          </table>
+          <p id="next-round-timer" class="next-round-timer">Next round in 8s...</p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
