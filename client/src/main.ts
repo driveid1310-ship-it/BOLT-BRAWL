@@ -503,6 +503,8 @@ function enterArenaScreen(spectating: boolean): void {
   lastCountdownSec = -1;
   killFeedItems = [];
   killFeedEl.innerHTML = '';
+  effects.clear();
+  renderer3d?.clearEffects();
 
   updateTouchControlsState();
   resizeCanvas();
@@ -842,6 +844,7 @@ function processServerEvents(snap: GameStateSnapshot): void {
   lastProcessedTick = snap.tick;
 
   effects.processEvents(snap.events, localPlayerId);
+  renderer3d?.processEvents(snap.events);
   sound.processEvents(snap.events, localPlayerId);
 
   for (const ev of snap.events) {
