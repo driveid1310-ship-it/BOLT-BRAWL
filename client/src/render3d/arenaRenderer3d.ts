@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { getArena } from '@shared/arenas';
-import { GAME_CONFIG, ROBOT_CONFIGS } from '@shared/config';
+import { GAME_CONFIG } from '@shared/config';
 import {
   ArenaDefinition,
   ArenaId,
@@ -11,12 +11,12 @@ import {
 } from '@shared/types';
 import { EffectsManager } from '../effects';
 import { AssetPipeline } from './assetPipeline';
+import {
+  buildProceduralRobotRig,
+  RobotRig3D,
+  updateRobotRigAnimation,
+} from './robotModels3d';
 import { SceneManager } from './sceneManager';
-
-interface RobotVisual3D {
-  root: THREE.Group;
-  type: RobotType;
-}
 
 /**
  * Coordinates 3D arena geometry, robot meshes, projectiles, and camera in Three.js.
@@ -30,7 +30,7 @@ export class ArenaRenderer3D {
   private projectilesGroup = new THREE.Group();
   private currentArenaId: ArenaId | null = null;
 
-  private robotVisuals = new Map<string, RobotVisual3D>();
+  private robotVisuals = new Map<string, RobotRig3D>();
   private projectileMeshes = new Map<string, THREE.Mesh>();
 
   private readonly projGeom = new THREE.SphereGeometry(7, 10, 10);
@@ -160,47 +160,22 @@ export class ArenaRenderer3D {
     }
   }
 
-  private createFallbackRobotMesh(robotType: RobotType): THREE.Group {
-    const cfg = ROBOT_CONFIGS[robotType];
-    const group = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(cfg.radius, cfg.radius * 1.05, 28, 16),
-      new THREE.MeshStandardMaterial({
-        color: '#252f3f',
-        metalness: 0.8,
-        roughness: 0.35,
-      })
-    );
-    body.position.y = 16;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    group.add(body);
-
-    const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(cfg.radius * 0.7, 8, cfg.radius * 0.6),
-      new THREE.MeshStandardMaterial({
-        color: cfg.accentColor,
-        emissive: cfg.accentColor,
-        emissiveIntensity: 0.5,
-      })
-    );
-    visor.position.set(cfg.radius * 0.5, 26, 0);
-    group.add(visor);
-    return group;
-  }
-
   public render(
     robots: RobotSnapshot[],
     projectiles: ProjectileSnapshot[],
     localPlayerId: string | null,
     effects: EffectsManager,
-    _serverNow: number,
-    _dtSec: number,
+    serverNow: number,
+    dtSec: number,
     arenaId: ArenaId = 'foundry',
     _kota?: KotaState,
     spectatorCamera?: { followId: string | null; freeX: number; freeY: number; isFree: boolean }
   ): void {
     this.buildArena(arenaId);
+
+    const clientNow = performance.now();
+    const focusId =
+      spectatorCamera && !spectatorCamera.isFree ? spectatorCamera.followId : localPlayerId;
 
     const activeIds = new Set<string>();
     for (const r of robots) {
@@ -210,19 +185,19 @@ export class ArenaRenderer3D {
       let vis = this.robotVisuals.get(r.id);
       if (!vis || vis.type !== r.robotType) {
         if (vis) this.robotsGroup.remove(vis.root);
-        const root = this.createFallbackRobotMesh(r.robotType);
-        this.robotsGroup.add(root);
-        vis = { root, type: r.robotType };
+        vis = buildProceduralRobotRig(r.robotType, r.cosmetics);
+        this.robotsGroup.add(vis.root);
         this.robotVisuals.set(r.id, vis);
       }
 
-      vis.root.position.set(r.x, r.airborne * 55, r.y);
-      vis.root.rotation.y = -r.angle;
+      updateRobotRigAnimation(vis, r, r.id === focusId, serverNow, clientNow, dtSec);
     }
 
     for (const [id, vis] of this.robotVisuals.entries()) {
       if (!activeIds.has(id)) {
         this.robotsGroup.remove(vis.root);
+        const spMat = vis.nameplateSprite.material as THREE.SpriteMaterial;
+        spMat.map?.dispose();
         this.robotVisuals.delete(id);
       }
     }
@@ -257,8 +232,6 @@ export class ArenaRenderer3D {
     }
 
     // Camera follow
-    const focusId =
-      spectatorCamera && !spectatorCamera.isFree ? spectatorCamera.followId : localPlayerId;
     const focusRobot = focusId ? robots.find((r) => r.id === focusId) : undefined;
     const shake = effects.getShakeOffset();
 
