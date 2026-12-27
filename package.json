@@ -14,9 +14,11 @@
     "test": "tsx tests/physics.test.ts && tsx tests/balance.test.ts && tsx --tsconfig client/tsconfig.json tests/multiplayer_security.test.ts && tsx --tsconfig client/tsconfig.json tests/phase3.test.ts && tsx --tsconfig client/tsconfig.json tests/phase4.test.ts"
   },
   "dependencies": {
+    "@types/three": "^0.188.0",
     "express": "^4.21.2",
     "socket.io": "^4.8.1",
-    "socket.io-client": "^4.8.1"
+    "socket.io-client": "^4.8.1",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",

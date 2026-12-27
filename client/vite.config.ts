@@ -16,8 +16,17 @@ export default defineConfig({
         ws: true,
         changeOrigin: true,
       },
+      '/api': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+      '/health': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
     },
   },
+  assetsInclude: ['**/*.glb', '**/*.gltf'],
   build: {
     outDir: path.resolve(__dirname, 'dist'),
     emptyOutDir: true,

@@ -233,6 +233,10 @@
             <span>Touch Controls (Mobile)</span>
             <button id="settings-touch-btn" class="audio-btn" type="button">AUTO</button>
           </label>
+          <label class="setting-row">
+            <span>Graphics Renderer</span>
+            <button id="settings-renderer-btn" class="audio-btn" type="button">3D WEBGL</button>
+          </label>
         </div>
         <div id="pause-actions" class="pause-actions" hidden>
           <button id="resume-match-btn" class="play-btn" type="button">RESUME</button>
@@ -271,7 +275,8 @@
 
     <!-- In-Game Arena Screen -->
     <div id="game-screen" class="game-screen" hidden>
-      <canvas id="game-canvas"></canvas>
+      <canvas id="game-canvas-3d"></canvas>
+      <canvas id="game-canvas" hidden></canvas>
 
       <!-- Top-Center Match Timer & Mode Info -->
       <div id="connection-banner" class="connection-banner" hidden>RECONNECTING TO SERVER...</div>

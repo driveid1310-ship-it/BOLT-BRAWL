@@ -1407,3 +1407,13 @@ kbd {
 .connection-banner[hidden] {
   display: none;
 }
+
+#game-canvas-3d {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#game-canvas-3d[hidden] {
+  display: none;
+}

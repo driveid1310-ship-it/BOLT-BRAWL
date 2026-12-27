@@ -21,6 +21,7 @@ import { SoundEngine } from './audio';
 import { EffectsManager } from './effects';
 import { SnapshotBuffer } from './interpolation';
 import { isTouchDevice, MobileControlsManager } from './mobileControls';
+import { ArenaRenderer3D } from './render3d/arenaRenderer3d';
 import { ArenaRenderer, drawRobotPreview } from './renderer';
 
 // Screens
@@ -102,11 +103,13 @@ const closeSettingsBtn = document.getElementById('close-settings-btn') as HTMLBu
 const settingsMuteBtn = document.getElementById('settings-mute-btn') as HTMLButtonElement;
 const settingsVolumeSlider = document.getElementById('settings-volume-slider') as HTMLInputElement;
 const settingsTouchBtn = document.getElementById('settings-touch-btn') as HTMLButtonElement;
+const settingsRendererBtn = document.getElementById('settings-renderer-btn') as HTMLButtonElement;
 const pauseActions = document.getElementById('pause-actions') as HTMLDivElement;
 const resumeMatchBtn = document.getElementById('resume-match-btn') as HTMLButtonElement;
-const pauseLeaveBtn = document.getElementById('pause-leave-btn') as HTMLButtonElement;
+const pauseLeaveBtn = document.getElementById('pause-leave-btn') as HTMLDivElement;
 
 // In-Game HUD & Overlays
+const gameCanvas3d = document.getElementById('game-canvas-3d') as HTMLCanvasElement;
 const gameCanvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
 const gameCtx = gameCanvas.getContext('2d')!;
@@ -205,7 +208,23 @@ let killFeedItems: KillFeedEntry[] = [];
 const snapshotBuffer = new SnapshotBuffer();
 const effects = new EffectsManager();
 const renderer = new ArenaRenderer();
+let renderer3d: ArenaRenderer3D | null = null;
+let use3dRenderer = true;
+try {
+  renderer3d = new ArenaRenderer3D(gameCanvas3d);
+} catch {
+  use3dRenderer = false;
+}
 const sound = new SoundEngine();
+
+function syncRendererVisibility(): void {
+  const active3d = use3dRenderer && renderer3d !== null;
+  gameCanvas3d.hidden = !active3d;
+  gameCanvas.hidden = active3d;
+  settingsRendererBtn.textContent = active3d ? '3D WEBGL' : '2D CANVAS';
+  settingsRendererBtn.disabled = renderer3d === null;
+}
+syncRendererVisibility();
 
 // Desktop Input State
 const keys = { up: false, down: false, left: false, right: false };
@@ -708,9 +727,14 @@ function sendInputLoop(): void {
     return;
   }
 
-  const cx = window.innerWidth / 2;
-  const cy = window.innerHeight / 2;
-  const aimAngle = Math.atan2(mouseY - cy, mouseX - cx);
+  let aimAngle = Math.atan2(mouseY - window.innerHeight / 2, mouseX - window.innerWidth / 2);
+  if (use3dRenderer && renderer3d && localPlayerId) {
+    const snap = snapshotBuffer.getInterpolatedState();
+    const me = snap.robots.find((r) => r.id === localPlayerId);
+    if (me) {
+      aimAngle = renderer3d.screenToAimAngle(mouseX, mouseY, me.x, me.y);
+    }
+  }
 
   const payload: PlayerInput = {
     up: keys.up,
@@ -755,22 +779,38 @@ function renderLoop(now: number): void {
   }
 
   effects.update(dtSec);
-  renderer.render(
-    gameCtx,
-    gameCanvas.width,
-    gameCanvas.height,
-    state.robots,
-    state.projectiles,
-    localPlayerId,
-    effects,
-    state.estimatedServerNow,
-    dtSec,
-    arenaId,
-    state.latestSnapshot?.kota,
-    isSpectating
-      ? { followId, freeX: specFreeX, freeY: specFreeY, isFree: specFreeCam }
-      : undefined
-  );
+  if (use3dRenderer && renderer3d) {
+    renderer3d.render(
+      state.robots,
+      state.projectiles,
+      localPlayerId,
+      effects,
+      state.estimatedServerNow,
+      dtSec,
+      arenaId,
+      state.latestSnapshot?.kota,
+      isSpectating
+        ? { followId, freeX: specFreeX, freeY: specFreeY, isFree: specFreeCam }
+        : undefined
+    );
+  } else {
+    renderer.render(
+      gameCtx,
+      gameCanvas.width,
+      gameCanvas.height,
+      state.robots,
+      state.projectiles,
+      localPlayerId,
+      effects,
+      state.estimatedServerNow,
+      dtSec,
+      arenaId,
+      state.latestSnapshot?.kota,
+      isSpectating
+        ? { followId, freeX: specFreeX, freeY: specFreeY, isFree: specFreeCam }
+        : undefined
+    );
+  }
 
   if (now < fightBannerUntil) {
     gameCtx.save();
@@ -1003,6 +1043,7 @@ function escapeHtml(str: string): string {
 function resizeCanvas(): void {
   gameCanvas.width = window.innerWidth;
   gameCanvas.height = window.innerHeight;
+  renderer3d?.resize(window.innerWidth, window.innerHeight);
 }
 
 // --- Event Listeners ---
@@ -1043,13 +1084,17 @@ window.addEventListener('keyup', (e) => {
   if (k === 'd' || k === 'arrowright') keys.right = false;
 });
 
-gameCanvas.addEventListener('mousemove', (e) => {
+const onCanvasMouseMove = (e: MouseEvent) => {
   mouseX = e.clientX;
   mouseY = e.clientY;
-});
-gameCanvas.addEventListener('mousedown', (e) => {
+};
+const onCanvasMouseDown = (e: MouseEvent) => {
   if (e.button === 0) mouseDown = true;
-});
+};
+gameCanvas.addEventListener('mousemove', onCanvasMouseMove);
+gameCanvas3d.addEventListener('mousemove', onCanvasMouseMove);
+gameCanvas.addEventListener('mousedown', onCanvasMouseDown);
+gameCanvas3d.addEventListener('mousedown', onCanvasMouseDown);
 window.addEventListener('mouseup', (e) => {
   if (e.button === 0) mouseDown = false;
 });
@@ -1247,6 +1292,12 @@ settingsTouchBtn.addEventListener('click', () => {
   touchPreference =
     touchPreference === 'auto' ? 'on' : touchPreference === 'on' ? 'off' : 'auto';
   updateTouchControlsState();
+});
+
+settingsRendererBtn.addEventListener('click', () => {
+  if (!renderer3d) return;
+  use3dRenderer = !use3dRenderer;
+  syncRendererVisibility();
 });
 
 tutorialBtn.addEventListener('click', () => (tutorialModal.hidden = false));
