@@ -798,3 +798,56 @@ kbd {
   font-weight: 700;
   color: var(--accent);
 }
+
+/* Responsive HUD for Tablet & Mobile Viewports */
+@media (max-width: 820px) {
+  .player-hud {
+    width: 190px;
+    padding: 9px;
+    top: 10px;
+    left: 10px;
+  }
+
+  .match-timer-hud {
+    top: 10px;
+    padding: 6px 12px;
+  }
+
+  .match-timer-text {
+    font-size: 16px;
+  }
+
+  .top-right-stack {
+    top: 10px;
+    right: 10px;
+  }
+
+  .leaderboard-panel {
+    width: 175px;
+    padding: 9px;
+  }
+
+  .minimap-panel {
+    bottom: 10px;
+    right: 10px;
+    padding: 5px;
+  }
+
+  #minimap-canvas {
+    width: 136px;
+    height: 102px;
+  }
+}
+
+@media (max-width: 600px) {
+  .match-timer-hud {
+    top: auto;
+    bottom: 10px;
+    left: 10px;
+    transform: none;
+  }
+
+  .leaderboard-panel {
+    width: 155px;
+  }
+}

@@ -94,3 +94,29 @@ Because the production Express server (`server/src/index.ts`) serves `client/dis
    - **Start Command:** `npm start`
    - **Environment Variable:** `NODE_ENV=production`
 4. Deploy and share the public URL!
+
+---
+
+## Testing & Quality Assurance
+
+Run the automated test suite (physics unit tests, robot combat balance simulation, and 8-client multiplayer stress & security tests):
+
+```bash
+npm test
+```
+
+Run TypeScript typechecks and production build:
+
+```bash
+npx tsc -p client/tsconfig.json --noEmit
+npx tsc -p server/tsconfig.json --noEmit
+npm run build
+```
+
+---
+
+## Known Limitations
+
+- **Desktop Controls**: Gameplay requires a keyboard (`WASD`) and mouse (aim + left click). While the HUD adapts to tablet and mobile viewports, touch joysticks are not included.
+- **No Persistent Accounts**: Scores and callsigns are session-based (only callsign & audio preferences are saved in `localStorage`).
+- **Single-Region Server**: Runs as a single authoritative Node.js arena instance (up to 8 concurrent human players).

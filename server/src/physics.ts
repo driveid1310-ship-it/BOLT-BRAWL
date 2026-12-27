@@ -10,6 +10,15 @@ export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
+export function clampVelocity(vel: Vec2, maxSpeed: number): void {
+  const spd = Math.hypot(vel.x, vel.y);
+  if (spd > maxSpeed) {
+    const scale = maxSpeed / spd;
+    vel.x *= scale;
+    vel.y *= scale;
+  }
+}
+
 export function normalizeAngle(angle: number): number {
   let a = angle;
   while (a > Math.PI) a -= Math.PI * 2;
@@ -134,28 +143,30 @@ export function resolveArenaCollisions(
     }
   }
 
-  for (const wall of ARENA_WALLS) {
-    const impact = resolveCircleWallWithBounce(pos, vel, radius, wall, rest);
-    if (impact > maxImpact) maxImpact = impact;
-  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (const wall of ARENA_WALLS) {
+      const impact = resolveCircleWallWithBounce(pos, vel, radius, wall, rest);
+      if (impact > maxImpact) maxImpact = impact;
+    }
 
-  // Kinetic bumper pillars
-  for (const bmp of ARENA_BUMPERS) {
-    const dx = pos.x - bmp.x;
-    const dy = pos.y - bmp.y;
-    const dist = Math.hypot(dx, dy);
-    const minDist = radius + bmp.radius;
-    if (dist < minDist) {
-      const nx = dist > 0.001 ? dx / dist : 1;
-      const ny = dist > 0.001 ? dy / dist : 0;
-      pos.x = bmp.x + nx * minDist;
-      pos.y = bmp.y + ny * minDist;
+    // Kinetic bumper pillars
+    for (const bmp of ARENA_BUMPERS) {
+      const dx = pos.x - bmp.x;
+      const dy = pos.y - bmp.y;
+      const dist = Math.hypot(dx, dy);
+      const minDist = radius + bmp.radius;
+      if (dist < minDist) {
+        const nx = dist > 0.001 ? dx / dist : 1;
+        const ny = dist > 0.001 ? dy / dist : 0;
+        pos.x = bmp.x + nx * minDist;
+        pos.y = bmp.y + ny * minDist;
 
-      const vn = vel.x * nx + vel.y * ny;
-      const bounceSpeed = Math.max(GAME_CONFIG.BUMPER_IMPULSE, Math.abs(vn) * 1.15);
-      vel.x = nx * bounceSpeed;
-      vel.y = ny * bounceSpeed;
-      bumperHit = { x: bmp.x + nx * bmp.radius, y: bmp.y + ny * bmp.radius };
+        const vn = vel.x * nx + vel.y * ny;
+        const bounceSpeed = Math.max(GAME_CONFIG.BUMPER_IMPULSE, Math.abs(vn) * 1.15);
+        vel.x = nx * bounceSpeed;
+        vel.y = ny * bounceSpeed;
+        bumperHit = { x: bmp.x + nx * bmp.radius, y: bmp.y + ny * bmp.radius };
+      }
     }
   }
 

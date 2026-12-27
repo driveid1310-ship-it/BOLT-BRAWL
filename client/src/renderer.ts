@@ -553,6 +553,14 @@ export class ArenaRenderer {
     clientNow: number,
     dtSec: number
   ): void {
+    // Prune stale tread phases for disconnected players
+    if (this.treadPhases.size > robots.length + 4) {
+      const activeIds = new Set(robots.map((r) => r.id));
+      for (const id of this.treadPhases.keys()) {
+        if (!activeIds.has(id)) this.treadPhases.delete(id);
+      }
+    }
+
     for (const r of robots) {
       if (!r.alive) continue;
 

@@ -30,6 +30,8 @@ export const GAME_CONFIG = {
   WALL_THICKNESS: 40,
 
   // Physics & Respawn
+  PHYSICS_SUBSTEPS: 3, // Substeps per tick to prevent high-speed wall/robot tunnelling
+  MAX_ROBOT_SPEED: 1050, // Hard velocity cap (px/sec) for collision stability
   LINEAR_DRAG_PER_SEC: 4.8,
   WALL_RESTITUTION: 0.35,
   ROBOT_RESTITUTION: 0.45,

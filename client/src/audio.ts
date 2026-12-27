@@ -14,6 +14,15 @@ export class SoundEngine {
 
   private volume = 0.55;
   private muted = false;
+  private lastSoundTime = new Map<string, number>();
+
+  private canPlaySound(key: string, minIntervalMs = 40): boolean {
+    const now = performance.now();
+    const last = this.lastSoundTime.get(key) ?? 0;
+    if (now - last < minIntervalMs) return false;
+    this.lastSoundTime.set(key, now);
+    return true;
+  }
 
   constructor() {
     const savedVol = localStorage.getItem('boltbrawl_vol');
@@ -118,12 +127,12 @@ export class SoundEngine {
       const isMine = ev.attackerId === localPlayerId || ev.targetId === localPlayerId;
       const gainScale = isMine ? 1 : 0.42;
 
-      if (ev.type === 'shoot') this.playShoot(gainScale);
-      else if (ev.type === 'flip') this.playFlip(gainScale);
-      else if (ev.type === 'hit') this.playHit(gainScale);
-      else if (ev.type === 'clash' || ev.type === 'wall_hit') this.playMetalClash(gainScale * 0.75);
-      else if (ev.type === 'bumper') this.playBumper(0.65);
-      else if (ev.type === 'death') this.playExplosion(isMine ? 1 : 0.6);
+      if (ev.type === 'shoot' && this.canPlaySound('shoot', 45)) this.playShoot(gainScale);
+      else if (ev.type === 'flip' && this.canPlaySound('flip', 60)) this.playFlip(gainScale);
+      else if (ev.type === 'hit' && this.canPlaySound('hit', 40)) this.playHit(gainScale);
+      else if ((ev.type === 'clash' || ev.type === 'wall_hit') && this.canPlaySound('clash', 55)) this.playMetalClash(gainScale * 0.75);
+      else if (ev.type === 'bumper' && this.canPlaySound('bumper', 60)) this.playBumper(0.65);
+      else if (ev.type === 'death' && this.canPlaySound('death', 80)) this.playExplosion(isMine ? 1 : 0.6);
     }
   }
 

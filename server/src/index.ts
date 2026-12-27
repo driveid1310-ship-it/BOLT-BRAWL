@@ -56,16 +56,12 @@ io.on('connection', (socket) => {
   });
 });
 
-// Authoritative fixed-rate simulation loop
-let lastTickTime = Date.now();
+// Authoritative fixed-rate simulation loop (deterministic fixed dt)
+const FIXED_DT_SEC = GAME_CONFIG.TICK_INTERVAL_MS / 1000;
 setInterval(() => {
   const now = Date.now();
-  const dtSec = Math.min(0.1, (now - lastTickTime) / 1000);
-  lastTickTime = now;
-
-  // Only step & broadcast when at least one human player is connected
   if (engine.getHumanCount() > 0) {
-    const snapshot = engine.step(dtSec, now);
+    const snapshot = engine.step(FIXED_DT_SEC, now);
     io.emit('state', snapshot);
   }
 }, GAME_CONFIG.TICK_INTERVAL_MS);

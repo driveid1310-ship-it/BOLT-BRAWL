@@ -18,6 +18,7 @@ import {
 } from '../../shared/types';
 import { BotEntity, computeBotInput } from './botAI';
 import {
+  clampVelocity,
   findSafeSpawnPosition,
   normalizeAngle,
   overlapsAnyWall,
@@ -44,6 +45,7 @@ interface ServerRobot extends BotEntity {
   airborneEndAt: number;
   lastHitAt: number;
   lastHazardAt: number;
+  lastInputAt: number;
   contactCooldowns: Map<string, number>;
 }
 
@@ -136,6 +138,11 @@ export class GameEngine {
   public handleInput(socketId: string, raw: unknown): void {
     const robot = this.robots.get(socketId);
     if (!robot || robot.isBot || !raw || typeof raw !== 'object') return;
+
+    const now = Date.now();
+    // Rate-limit excessive input spam (> ~100 packets/sec)
+    if (now - robot.lastInputAt < 10) return;
+    robot.lastInputAt = now;
 
     const data = raw as Record<string, unknown>;
     const aimAngle =
@@ -236,6 +243,7 @@ export class GameEngine {
       airborneEndAt: 0,
       lastHitAt: 0,
       lastHazardAt: 0,
+      lastInputAt: 0,
       contactCooldowns: new Map(),
       lastPosition: { x: spawn.x, y: spawn.y },
       strafeDir: Math.random() < 0.5 ? 1 : -1,
@@ -378,94 +386,107 @@ export class GameEngine {
         robot.bladeSpin += (targetSpin - robot.bladeSpin) * Math.min(1, dtSec * 6);
       }
 
-      // Integrate position
-      robot.x += robot.vx * dtSec;
-      robot.y += robot.vy * dtSec;
-
+      // Clamp velocity to prevent stacked-impulse instability
       const vel = { x: robot.vx, y: robot.vy };
-      const col = resolveArenaCollisions(robot, vel, robot.radius);
+      clampVelocity(vel, GAME_CONFIG.MAX_ROBOT_SPEED);
       robot.vx = vel.x;
       robot.vy = vel.y;
-
-      if (col.maxWallImpactSpeed > 180) {
-        this.events.push({
-          type: 'wall_hit',
-          x: robot.x,
-          y: robot.y,
-          intensity: Math.min(1, col.maxWallImpactSpeed / 600),
-          color: '#fbbf24',
-        });
-      }
-      if (col.bumperHit) {
-        this.events.push({
-          type: 'bumper',
-          x: col.bumperHit.x,
-          y: col.bumperHit.y,
-          color: '#38bdf8',
-        });
-      }
     }
 
-    // 3. Robot-vs-robot elastic impulse collisions
-    for (let i = 0; i < allList.length; i++) {
-      const a = allList[i];
-      if (!a.alive) continue;
-      for (let j = i + 1; j < allList.length; j++) {
-        const b = allList[j];
-        if (!b.alive) continue;
+    // 3. Substepped Position Integration, Wall/Bumper & Robot-vs-Robot Collisions
+    const substeps = GAME_CONFIG.PHYSICS_SUBSTEPS;
+    const subDt = dtSec / substeps;
+    for (let s = 0; s < substeps; s++) {
+      for (const robot of allList) {
+        if (!robot.alive) continue;
+        robot.x += robot.vx * subDt;
+        robot.y += robot.vy * subDt;
 
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const dist = Math.hypot(dx, dy);
-        const minDist = a.radius + b.radius;
+        const vel = { x: robot.vx, y: robot.vy };
+        const col = resolveArenaCollisions(robot, vel, robot.radius);
+        robot.vx = vel.x;
+        robot.vy = vel.y;
 
-        if (dist < minDist) {
-          const nx = dist > 0.001 ? dx / dist : 1;
-          const ny = dist > 0.001 ? dy / dist : 0;
-          const overlap = minDist - dist;
+        if (col.maxWallImpactSpeed > 180) {
+          this.events.push({
+            type: 'wall_hit',
+            x: robot.x,
+            y: robot.y,
+            intensity: Math.min(1, col.maxWallImpactSpeed / 600),
+            color: '#fbbf24',
+          });
+        }
+        if (col.bumperHit) {
+          this.events.push({
+            type: 'bumper',
+            x: col.bumperHit.x,
+            y: col.bumperHit.y,
+            color: '#38bdf8',
+          });
+        }
+      }
 
-          // Separate proportional to inverse mass
-          const invMassA = 1 / a.mass;
-          const invMassB = 1 / b.mass;
-          const invMassSum = invMassA + invMassB;
-          a.x -= nx * overlap * (invMassA / invMassSum);
-          a.y -= ny * overlap * (invMassA / invMassSum);
-          b.x += nx * overlap * (invMassB / invMassSum);
-          b.y += ny * overlap * (invMassB / invMassSum);
+      // Robot-vs-robot elastic impulse collisions
+      for (let i = 0; i < allList.length; i++) {
+        const a = allList[i];
+        if (!a.alive) continue;
+        for (let j = i + 1; j < allList.length; j++) {
+          const b = allList[j];
+          if (!b.alive) continue;
 
-          // Relative velocity along collision normal
-          const rvx = b.vx - a.vx;
-          const rvy = b.vy - a.vy;
-          const velAlongNormal = rvx * nx + rvy * ny;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          const minDist = a.radius + b.radius;
 
-          if (velAlongNormal < 0) {
-            const e = GAME_CONFIG.ROBOT_RESTITUTION;
-            const impulseMag = (-(1 + e) * velAlongNormal) / invMassSum;
-            a.vx -= impulseMag * invMassA * nx;
-            a.vy -= impulseMag * invMassA * ny;
-            b.vx += impulseMag * invMassB * nx;
-            b.vy += impulseMag * invMassB * ny;
+          if (dist < minDist) {
+            const nx = dist > 0.001 ? dx / dist : 1;
+            const ny = dist > 0.001 ? dy / dist : 0;
+            const overlap = minDist - dist;
 
-            if (-velAlongNormal > 190) {
-              this.events.push({
-                type: 'clash',
-                x: (a.x + b.x) / 2,
-                y: (a.y + b.y) / 2,
-                intensity: Math.min(1, -velAlongNormal / 600),
-                color: '#e2e8f0',
-              });
+            const invMassA = 1 / a.mass;
+            const invMassB = 1 / b.mass;
+            const invMassSum = invMassA + invMassB;
+            a.x -= nx * overlap * (invMassA / invMassSum);
+            a.y -= ny * overlap * (invMassA / invMassSum);
+            b.x += nx * overlap * (invMassB / invMassSum);
+            b.y += ny * overlap * (invMassB / invMassSum);
+
+            const rvx = b.vx - a.vx;
+            const rvy = b.vy - a.vy;
+            const velAlongNormal = rvx * nx + rvy * ny;
+
+            if (velAlongNormal < 0) {
+              const e = GAME_CONFIG.ROBOT_RESTITUTION;
+              const impulseMag = (-(1 + e) * velAlongNormal) / invMassSum;
+              a.vx -= impulseMag * invMassA * nx;
+              a.vy -= impulseMag * invMassA * ny;
+              b.vx += impulseMag * invMassB * nx;
+              b.vy += impulseMag * invMassB * ny;
+
+              if (-velAlongNormal > 190) {
+                this.events.push({
+                  type: 'clash',
+                  x: (a.x + b.x) / 2,
+                  y: (a.y + b.y) / 2,
+                  intensity: Math.min(1, -velAlongNormal / 600),
+                  color: '#e2e8f0',
+                });
+              }
             }
+
+            const velA = { x: a.vx, y: a.vy };
+            resolveArenaCollisions(a, velA, a.radius);
+            clampVelocity(velA, GAME_CONFIG.MAX_ROBOT_SPEED);
+            a.vx = velA.x;
+            a.vy = velA.y;
+
+            const velB = { x: b.vx, y: b.vy };
+            resolveArenaCollisions(b, velB, b.radius);
+            clampVelocity(velB, GAME_CONFIG.MAX_ROBOT_SPEED);
+            b.vx = velB.x;
+            b.vy = velB.y;
           }
-
-          const velA = { x: a.vx, y: a.vy };
-          resolveArenaCollisions(a, velA, a.radius);
-          a.vx = velA.x;
-          a.vy = velA.y;
-
-          const velB = { x: b.vx, y: b.vy };
-          resolveArenaCollisions(b, velB, b.radius);
-          b.vx = velB.x;
-          b.vy = velB.y;
         }
       }
     }
@@ -655,51 +676,62 @@ export class GameEngine {
     now: number
   ): void {
     const surviving: ServerProjectile[] = [];
+    const substeps = GAME_CONFIG.PHYSICS_SUBSTEPS;
+    const subDt = dtSec / substeps;
 
     for (const proj of this.projectiles) {
-      const stepX = proj.vx * dtSec;
-      const stepY = proj.vy * dtSec;
-      proj.x += stepX;
-      proj.y += stepY;
-      proj.distanceTraveled += Math.hypot(stepX, stepY);
+      let destroyed = false;
 
-      if (proj.distanceTraveled >= proj.maxRange) continue;
+      for (let s = 0; s < substeps; s++) {
+        const stepX = proj.vx * subDt;
+        const stepY = proj.vy * subDt;
+        proj.x += stepX;
+        proj.y += stepY;
+        proj.distanceTraveled += Math.hypot(stepX, stepY);
 
-      if (overlapsAnyWall(proj.x, proj.y, proj.radius)) {
-        this.events.push({
-          type: 'wall_hit',
-          x: proj.x,
-          y: proj.y,
-          color: proj.color,
-          intensity: 0.5,
-        });
-        continue;
-      }
-
-      let hitTarget = false;
-      for (const target of allRobots) {
-        if (!target.alive || target.id === proj.ownerId) continue;
-        if (now < target.invulnerableUntil) continue;
-
-        const dist = Math.hypot(target.x - proj.x, target.y - proj.y);
-        if (dist <= target.radius + proj.radius) {
-          const attacker = this.robots.get(proj.ownerId);
-          const angle = Math.atan2(proj.vy, proj.vx);
-          this.applyDamage(
-            attacker ?? null,
-            target,
-            proj.damage,
-            proj.knockback,
-            angle,
-            now,
-            false
-          );
-          hitTarget = true;
+        if (proj.distanceTraveled >= proj.maxRange) {
+          destroyed = true;
           break;
         }
+
+        if (overlapsAnyWall(proj.x, proj.y, proj.radius)) {
+          this.events.push({
+            type: 'wall_hit',
+            x: proj.x,
+            y: proj.y,
+            color: proj.color,
+            intensity: 0.5,
+          });
+          destroyed = true;
+          break;
+        }
+
+        for (const target of allRobots) {
+          if (!target.alive || target.id === proj.ownerId) continue;
+          if (now < target.invulnerableUntil) continue;
+
+          const dist = Math.hypot(target.x - proj.x, target.y - proj.y);
+          if (dist <= target.radius + proj.radius) {
+            const attacker = this.robots.get(proj.ownerId);
+            const angle = Math.atan2(proj.vy, proj.vx);
+            this.applyDamage(
+              attacker ?? null,
+              target,
+              proj.damage,
+              proj.knockback,
+              angle,
+              now,
+              false
+            );
+            destroyed = true;
+            break;
+          }
+        }
+
+        if (destroyed) break;
       }
 
-      if (!hitTarget) surviving.push(proj);
+      if (!destroyed) surviving.push(proj);
     }
 
     this.projectiles = surviving;

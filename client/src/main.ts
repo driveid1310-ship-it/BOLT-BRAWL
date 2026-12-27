@@ -498,8 +498,14 @@ function refreshKillFeed(): void {
   }
 }
 
+let lastLeaderboardKey = '';
+
 function updateLeaderboard(entries: LeaderboardEntry[]): void {
   const top = entries.slice(0, 8);
+  const key = top.map((e) => `${e.id}:${e.kills}:${e.deaths}`).join('|');
+  if (key === lastLeaderboardKey) return;
+  lastLeaderboardKey = key;
+
   leaderboardList.innerHTML = top
     .map((entry, idx) => {
       const isMe = entry.id === localPlayerId;
