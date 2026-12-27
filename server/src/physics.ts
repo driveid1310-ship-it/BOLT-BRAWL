@@ -1,10 +1,6 @@
-import {
-  ARENA_BUMPERS,
-  ARENA_HAZARDS,
-  ARENA_WALLS,
-  GAME_CONFIG,
-} from '../../shared/config';
-import { ArenaWall, Vec2 } from '../../shared/types';
+import { ARENAS } from '../../shared/arenas';
+import { GAME_CONFIG } from '../../shared/config';
+import { ArenaDefinition, ArenaWall, Vec2 } from '../../shared/types';
 
 export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -108,7 +104,8 @@ export interface ArenaCollisionResult {
 export function resolveArenaCollisions(
   pos: Vec2,
   vel: Vec2,
-  radius: number
+  radius: number,
+  arena: ArenaDefinition = ARENAS.foundry
 ): ArenaCollisionResult {
   const pad = GAME_CONFIG.WALL_THICKNESS + radius;
   const rest = GAME_CONFIG.WALL_RESTITUTION;
@@ -121,8 +118,8 @@ export function resolveArenaCollisions(
       maxImpact = Math.max(maxImpact, -vel.x);
       vel.x = -vel.x * rest;
     }
-  } else if (pos.x > GAME_CONFIG.ARENA_WIDTH - pad) {
-    pos.x = GAME_CONFIG.ARENA_WIDTH - pad;
+  } else if (pos.x > arena.width - pad) {
+    pos.x = arena.width - pad;
     if (vel.x > 0) {
       maxImpact = Math.max(maxImpact, vel.x);
       vel.x = -vel.x * rest;
@@ -135,8 +132,8 @@ export function resolveArenaCollisions(
       maxImpact = Math.max(maxImpact, -vel.y);
       vel.y = -vel.y * rest;
     }
-  } else if (pos.y > GAME_CONFIG.ARENA_HEIGHT - pad) {
-    pos.y = GAME_CONFIG.ARENA_HEIGHT - pad;
+  } else if (pos.y > arena.height - pad) {
+    pos.y = arena.height - pad;
     if (vel.y > 0) {
       maxImpact = Math.max(maxImpact, vel.y);
       vel.y = -vel.y * rest;
@@ -144,13 +141,13 @@ export function resolveArenaCollisions(
   }
 
   for (let pass = 0; pass < 2; pass++) {
-    for (const wall of ARENA_WALLS) {
+    for (const wall of arena.walls) {
       const impact = resolveCircleWallWithBounce(pos, vel, radius, wall, rest);
       if (impact > maxImpact) maxImpact = impact;
     }
 
     // Kinetic bumper pillars
-    for (const bmp of ARENA_BUMPERS) {
+    for (const bmp of arena.bumpers) {
       const dx = pos.x - bmp.x;
       const dy = pos.y - bmp.y;
       const dist = Math.hypot(dx, dy);
@@ -170,24 +167,29 @@ export function resolveArenaCollisions(
     }
   }
 
-  pos.x = clamp(pos.x, pad, GAME_CONFIG.ARENA_WIDTH - pad);
-  pos.y = clamp(pos.y, pad, GAME_CONFIG.ARENA_HEIGHT - pad);
+  pos.x = clamp(pos.x, pad, arena.width - pad);
+  pos.y = clamp(pos.y, pad, arena.height - pad);
 
   return { maxWallImpactSpeed: maxImpact, bumperHit };
 }
 
-export function overlapsAnyWall(x: number, y: number, radius: number): boolean {
+export function overlapsAnyWall(
+  x: number,
+  y: number,
+  radius: number,
+  arena: ArenaDefinition = ARENAS.foundry
+): boolean {
   const pad = GAME_CONFIG.WALL_THICKNESS + radius;
   if (
     x < pad ||
-    x > GAME_CONFIG.ARENA_WIDTH - pad ||
+    x > arena.width - pad ||
     y < pad ||
-    y > GAME_CONFIG.ARENA_HEIGHT - pad
+    y > arena.height - pad
   ) {
     return true;
   }
 
-  for (const wall of ARENA_WALLS) {
+  for (const wall of arena.walls) {
     const closestX = clamp(x, wall.x, wall.x + wall.width);
     const closestY = clamp(y, wall.y, wall.y + wall.height);
     const dx = x - closestX;
@@ -197,7 +199,7 @@ export function overlapsAnyWall(x: number, y: number, radius: number): boolean {
     }
   }
 
-  for (const bmp of ARENA_BUMPERS) {
+  for (const bmp of arena.bumpers) {
     if (Math.hypot(x - bmp.x, y - bmp.y) < radius + bmp.radius) {
       return true;
     }
@@ -205,7 +207,13 @@ export function overlapsAnyWall(x: number, y: number, radius: number): boolean {
   return false;
 }
 
-export function hasLineOfSight(x1: number, y1: number, x2: number, y2: number): boolean {
+export function hasLineOfSight(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  arena: ArenaDefinition = ARENAS.foundry
+): boolean {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const dist = Math.hypot(dx, dy);
@@ -216,7 +224,7 @@ export function hasLineOfSight(x1: number, y1: number, x2: number, y2: number): 
     const t = i / steps;
     const px = x1 + dx * t;
     const py = y1 + dy * t;
-    for (const wall of ARENA_WALLS) {
+    for (const wall of arena.walls) {
       if (
         px >= wall.x &&
         px <= wall.x + wall.width &&
@@ -232,24 +240,49 @@ export function hasLineOfSight(x1: number, y1: number, x2: number, y2: number): 
 
 export function findSafeSpawnPosition(
   radius: number,
-  occupied: Array<{ x: number; y: number; radius: number }>
+  occupied: Array<{ x: number; y: number; radius: number }>,
+  arena: ArenaDefinition = ARENAS.foundry
 ): Vec2 {
   const margin = GAME_CONFIG.WALL_THICKNESS + radius + 70;
   let bestPos: Vec2 = {
-    x: GAME_CONFIG.ARENA_WIDTH / 2,
-    y: GAME_CONFIG.ARENA_HEIGHT / 2,
+    x: arena.width / 2,
+    y: arena.height / 2,
   };
   let bestMinDist = -1;
 
-  for (let attempt = 0; attempt < 36; attempt++) {
-    const x = margin + Math.random() * (GAME_CONFIG.ARENA_WIDTH - margin * 2);
-    const y = margin + Math.random() * (GAME_CONFIG.ARENA_HEIGHT - margin * 2);
-
-    if (overlapsAnyWall(x, y, radius + 16)) continue;
-
-    // Avoid spawning directly inside a hazard zone
+  // Prefer curated arena spawn points first if clear of opponents and hazards
+  const shuffledSpawns = [...arena.spawnPoints].sort(() => Math.random() - 0.5);
+  for (const sp of shuffledSpawns) {
+    if (overlapsAnyWall(sp.x, sp.y, radius + 16, arena)) continue;
     let inHazard = false;
-    for (const haz of ARENA_HAZARDS) {
+    for (const haz of arena.hazards) {
+      if (Math.hypot(sp.x - haz.x, sp.y - haz.y) < haz.radius + radius + 35) {
+        inHazard = true;
+        break;
+      }
+    }
+    if (inHazard) continue;
+
+    let minDist = Infinity;
+    for (const other of occupied) {
+      const d = Math.hypot(sp.x - other.x, sp.y - other.y);
+      if (d < minDist) minDist = d;
+    }
+    if (minDist > 300) return { x: sp.x, y: sp.y };
+    if (minDist > bestMinDist) {
+      bestMinDist = minDist;
+      bestPos = { x: sp.x, y: sp.y };
+    }
+  }
+
+  for (let attempt = 0; attempt < 36; attempt++) {
+    const x = margin + Math.random() * (arena.width - margin * 2);
+    const y = margin + Math.random() * (arena.height - margin * 2);
+
+    if (overlapsAnyWall(x, y, radius + 16, arena)) continue;
+
+    let inHazard = false;
+    for (const haz of arena.hazards) {
       if (Math.hypot(x - haz.x, y - haz.y) < haz.radius + radius + 30) {
         inHazard = true;
         break;
