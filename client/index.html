@@ -2,20 +2,37 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>BOLT BRAWL — Robot Battle Arena</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>BOLT BRAWL — Competitive Robot Battle Arena</title>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <!-- Home / Lobby Screen -->
+    <!-- Home / Main Menu Screen -->
     <div id="home-screen" class="home-screen">
       <div class="home-container">
         <header class="hero">
-          <div class="badge">AUTHORITATIVE ARENA COMBAT</div>
+          <div class="hero-top">
+            <div class="badge">COMPETITIVE ARENA COMBAT • PHASE 3</div>
+            <div id="account-bar" class="account-bar">
+              <span id="account-status" class="account-status">GUEST PILOT</span>
+              <button id="auth-open-btn" class="mini-btn" type="button">SIGN IN / REGISTER</button>
+              <button id="logout-btn" class="mini-btn" type="button" hidden>LOGOUT</button>
+            </div>
+          </div>
           <h1 class="game-title">BOLT <span>BRAWL</span></h1>
           <p class="game-subtitle">
-            Heavy steel, real momentum, and high-impact robot combat.
+            Authoritative steel combat, tactical AI, competitive ranks &amp; multi-arena warfare.
           </p>
+          <nav class="main-nav">
+            <button id="nav-customize-btn" class="nav-btn" type="button">CUSTOMIZE</button>
+            <button id="nav-profile-btn" class="nav-btn" type="button">PROFILE</button>
+            <button id="nav-leaderboard-btn" class="nav-btn" type="button">LEADERBOARD</button>
+            <button id="nav-settings-btn" class="nav-btn" type="button">SETTINGS</button>
+            <button id="tutorial-btn" class="nav-btn" type="button">? HOW TO PLAY</button>
+          </nav>
         </header>
 
         <section class="lobby-card">
@@ -30,53 +47,223 @@
                 autocomplete="off"
               />
             </div>
-            <button id="tutorial-btn" class="tutorial-btn" type="button">
-              ? HOW TO PLAY
-            </button>
+            <div class="input-row">
+              <label for="mode-select" class="field-label">GAME MODE</label>
+              <select id="mode-select" class="styled-select">
+                <option value="classic">Classic Battle (FFA)</option>
+                <option value="team">Team Battle (Red vs Blue)</option>
+                <option value="survival">Survival (Co-op Waves)</option>
+                <option value="king">King of the Arena</option>
+              </select>
+            </div>
           </div>
 
           <div class="section-label">SELECT YOUR CHASSIS</div>
           <div id="robot-cards" class="robot-cards"></div>
 
-          <div class="controls-bar">
-            <div class="control-item"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive</div>
-            <div class="control-item"><kbd>MOUSE</kbd> Aim</div>
-            <div class="control-item"><kbd>LEFT CLICK</kbd> Attack</div>
-            <div class="control-item"><strong>HAZARDS:</strong> Knock enemies into grinder pits &amp; vents!</div>
+          <div class="action-grid">
+            <button id="play-btn" class="play-btn" type="button">QUICK MATCH</button>
+            <button id="queue-btn" class="secondary-btn accent" type="button">FIND MATCH</button>
+            <button id="create-room-btn" class="secondary-btn" type="button">CREATE PRIVATE ROOM</button>
+          </div>
+
+          <div class="join-code-bar">
+            <input
+              id="room-code-input"
+              type="text"
+              maxlength="8"
+              placeholder="ENTER ROOM CODE (E.G. AB12CD)"
+              autocomplete="off"
+            />
+            <button id="join-code-btn" class="secondary-btn" type="button">JOIN ROOM</button>
+            <button id="spectate-code-btn" class="secondary-btn" type="button">SPECTATE</button>
           </div>
 
           <div id="join-error" class="join-error" hidden></div>
-
-          <button id="play-btn" class="play-btn" type="button">
-            ENTER ARENA
-          </button>
         </section>
       </div>
+    </div>
 
-      <!-- Tutorial Modal -->
-      <div id="tutorial-modal" class="modal-backdrop" hidden>
-        <div class="modal-card">
+    <!-- Multiplayer Room Lobby Screen -->
+    <div id="room-lobby-screen" class="home-screen" hidden>
+      <div class="home-container">
+        <section class="lobby-card">
           <div class="modal-header">
-            <h2>COMBAT BRIEFING</h2>
-            <button id="close-tutorial-btn" class="leave-btn" type="button">CLOSE</button>
+            <div>
+              <div class="badge" id="lobby-visibility-badge">PRIVATE ROOM</div>
+              <h2 class="lobby-room-title">
+                ROOM CODE: <span id="lobby-room-code" class="code-highlight">------</span>
+              </h2>
+            </div>
+            <div class="lobby-header-actions">
+              <button id="copy-code-btn" class="mini-btn" type="button">COPY CODE</button>
+              <button id="leave-lobby-btn" class="leave-btn" type="button">LEAVE</button>
+            </div>
           </div>
-          <div class="tutorial-grid">
-            <div class="tut-item">
-              <h3>1. Weight &amp; Momentum</h3>
-              <p>Robots have real mass and tread friction. Heavy bots like <strong>Hydra Flipper</strong> resist knockback and ram harder, while lighter bots accelerate and turn faster.</p>
+
+          <div class="lobby-config-grid">
+            <div class="input-row">
+              <label for="lobby-mode-select" class="field-label">MODE</label>
+              <select id="lobby-mode-select" class="styled-select">
+                <option value="classic">Classic Battle</option>
+                <option value="team">Team Battle</option>
+                <option value="survival">Survival</option>
+                <option value="king">King of the Arena</option>
+              </select>
             </div>
-            <div class="tut-item">
-              <h3>2. Know Your Weapon</h3>
-              <p><strong>Vortex Spinner</strong> shreds on contact &amp; surges on click. <strong>Hydra Flipper</strong> launches foes airborne. <strong>Rail-MK4</strong> fires high-speed rail slugs with recoil.</p>
+            <div class="input-row">
+              <label for="lobby-arena-select" class="field-label">ARENA</label>
+              <select id="lobby-arena-select" class="styled-select">
+                <option value="foundry">Industrial Foundry</option>
+                <option value="factory">Abandoned Factory</option>
+                <option value="plasma_lab">Plasma Research Facility</option>
+                <option value="combat_dome">Underground Combat Dome</option>
+              </select>
             </div>
-            <div class="tut-item">
-              <h3>3. Arena Hazards &amp; Bumpers</h3>
-              <p>Orange grinder pits and blue plasma vents damage any grounded robot. Cyan kinetic posts rebound bots at high speed—use them to set up combos!</p>
+            <div class="input-row">
+              <label for="lobby-robot-select" class="field-label">YOUR CHASSIS</label>
+              <select id="lobby-robot-select" class="styled-select">
+                <option value="spinner">Vortex Spinner</option>
+                <option value="flipper">Hydra Flipper</option>
+                <option value="shooter">Rail-MK4 Shooter</option>
+              </select>
             </div>
-            <div class="tut-item">
-              <h3>4. Win Conditions</h3>
-              <p>First robot to <strong>10 kills</strong> or the highest score when the <strong>2:00</strong> round timer expires wins the match.</p>
-            </div>
+          </div>
+
+          <div class="section-label">CONNECTED PILOTS</div>
+          <ul id="lobby-player-list" class="lobby-player-list"></ul>
+
+          <div class="action-grid">
+            <button id="lobby-ready-btn" class="secondary-btn accent" type="button">READY UP</button>
+            <button id="lobby-start-btn" class="play-btn" type="button">START MATCH</button>
+          </div>
+          <div id="lobby-error" class="join-error" hidden></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Matchmaking Queue Overlay -->
+    <div id="queue-modal" class="modal-backdrop" hidden>
+      <div class="modal-card compact">
+        <h2>SEARCHING FOR OPPONENTS</h2>
+        <p id="queue-status-text" class="modal-sub">Mode: Classic Battle • Waiting in queue...</p>
+        <button id="cancel-queue-btn" class="leave-btn" type="button">CANCEL SEARCH</button>
+      </div>
+    </div>
+
+    <!-- Auth Modal -->
+    <div id="auth-modal" class="modal-backdrop" hidden>
+      <div class="modal-card compact">
+        <div class="modal-header">
+          <h2>PILOT ACCOUNT</h2>
+          <button id="close-auth-btn" class="leave-btn" type="button">CLOSE</button>
+        </div>
+        <p class="modal-sub">Register or sign in to save competitive rating, match history &amp; cosmetics.</p>
+        <div class="auth-form">
+          <input id="auth-username" type="text" maxlength="16" placeholder="Username (3-16 chars)" />
+          <input id="auth-password" type="password" maxlength="72" placeholder="Password (6+ chars)" />
+          <div id="auth-error" class="join-error" hidden></div>
+          <div class="action-grid">
+            <button id="login-submit-btn" class="play-btn" type="button">SIGN IN</button>
+            <button id="register-submit-btn" class="secondary-btn accent" type="button">REGISTER</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Customization Modal -->
+    <div id="customize-modal" class="modal-backdrop" hidden>
+      <div class="modal-card wide">
+        <div class="modal-header">
+          <h2>ROBOT CUSTOMIZATION</h2>
+          <button id="close-customize-btn" class="leave-btn" type="button">CLOSE</button>
+        </div>
+        <p class="modal-sub">All customizations are 100% free, visual-only, and unlocked through combat achievements.</p>
+        <div class="customize-layout">
+          <div class="customize-preview-box">
+            <canvas id="customize-preview-canvas" width="180" height="180"></canvas>
+            <div id="customize-preview-title" class="preview-title">Arena Contender</div>
+            <button id="save-cosmetics-btn" class="play-btn" type="button">SAVE LOADOUT</button>
+            <div id="cosmetic-save-msg" class="modal-sub"></div>
+          </div>
+          <div id="cosmetic-options" class="cosmetic-options"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Profile Modal -->
+    <div id="profile-modal" class="modal-backdrop" hidden>
+      <div class="modal-card wide">
+        <div class="modal-header">
+          <h2>PILOT PROFILE &amp; CAREER</h2>
+          <button id="close-profile-btn" class="leave-btn" type="button">CLOSE</button>
+        </div>
+        <div id="profile-content" class="profile-content"></div>
+      </div>
+    </div>
+
+    <!-- Global Leaderboard Modal -->
+    <div id="leaderboard-modal" class="modal-backdrop" hidden>
+      <div class="modal-card wide">
+        <div class="modal-header">
+          <h2>COMPETITIVE LEADERBOARD</h2>
+          <button id="close-leaderboard-btn" class="leave-btn" type="button">CLOSE</button>
+        </div>
+        <div id="global-leaderboard-content"></div>
+      </div>
+    </div>
+
+    <!-- Settings Modal (accessible from Menu and In-Game Pause) -->
+    <div id="settings-modal" class="modal-backdrop" hidden>
+      <div class="modal-card compact">
+        <div class="modal-header">
+          <h2>SETTINGS &amp; CONTROLS</h2>
+          <button id="close-settings-btn" class="leave-btn" type="button">CLOSE</button>
+        </div>
+        <div class="settings-list">
+          <label class="setting-row">
+            <span>Sound Effects</span>
+            <button id="settings-mute-btn" class="audio-btn" type="button">SFX: ON</button>
+          </label>
+          <label class="setting-row">
+            <span>Master Volume</span>
+            <input id="settings-volume-slider" type="range" min="0" max="100" value="55" />
+          </label>
+          <label class="setting-row">
+            <span>Touch Controls (Mobile)</span>
+            <button id="settings-touch-btn" class="audio-btn" type="button">AUTO</button>
+          </label>
+        </div>
+        <div id="pause-actions" class="pause-actions" hidden>
+          <button id="resume-match-btn" class="play-btn" type="button">RESUME</button>
+          <button id="pause-leave-btn" class="leave-btn" type="button">LEAVE MATCH</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tutorial Modal -->
+    <div id="tutorial-modal" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>COMBAT BRIEFING</h2>
+          <button id="close-tutorial-btn" class="leave-btn" type="button">CLOSE</button>
+        </div>
+        <div class="tutorial-grid">
+          <div class="tut-item">
+            <h3>1. Weight &amp; Momentum</h3>
+            <p>Robots have real mass and tread friction. <strong>Hydra Flipper</strong> resists knockback and launches foes, while lighter bots accelerate faster.</p>
+          </div>
+          <div class="tut-item">
+            <h3>2. Game Modes</h3>
+            <p><strong>Classic</strong> (10-kill FFA), <strong>Team Battle</strong> (Red vs Blue), <strong>Survival</strong> (Co-op AI waves), and <strong>King of the Arena</strong> (hold the central zone).</p>
+          </div>
+          <div class="tut-item">
+            <h3>3. Arenas &amp; Hazards</h3>
+            <p>4 distinct industrial arenas with grinder pits, plasma vents, and kinetic bumpers. Knock enemies into hazards for extra impact!</p>
+          </div>
+          <div class="tut-item">
+            <h3>4. Mobile &amp; Desktop</h3>
+            <p>Desktop: WASD + Mouse + Left Click. Mobile: Left virtual joystick to drive, right pad to aim, and Attack / Surge buttons.</p>
           </div>
         </div>
       </div>
@@ -86,13 +273,14 @@
     <div id="game-screen" class="game-screen" hidden>
       <canvas id="game-canvas"></canvas>
 
-      <!-- Top-Center Match Timer -->
+      <!-- Top-Center Match Timer & Mode Info -->
       <div id="match-timer-hud" class="hud-panel match-timer-hud">
         <span id="match-timer-text" class="match-timer-text">02:00</span>
-        <span class="match-goal-text">FIRST TO 10 KILLS</span>
+        <span id="match-goal-text" class="match-goal-text">FIRST TO 10 KILLS</span>
+        <span id="mode-status-text" class="mode-status-text" hidden></span>
       </div>
 
-      <!-- Top-Left Player HUD + Audio Controls -->
+      <!-- Top-Left Player HUD -->
       <div id="player-hud" class="hud-panel player-hud">
         <div class="hud-top-row">
           <span id="hud-name" class="hud-name">Player</span>
@@ -111,6 +299,7 @@
         <div class="audio-row">
           <button id="mute-btn" class="audio-btn" type="button">SFX: ON</button>
           <input id="volume-slider" type="range" min="0" max="100" value="55" aria-label="Sound volume" />
+          <button id="pause-btn" class="audio-btn" type="button">MENU</button>
         </div>
       </div>
 
@@ -118,7 +307,7 @@
       <div class="top-right-stack">
         <div class="hud-panel leaderboard-panel">
           <div class="panel-header">
-            <span>LEADERBOARD</span>
+            <span>STANDINGS</span>
             <button id="leave-btn" class="leave-btn" type="button">LEAVE</button>
           </div>
           <ul id="leaderboard-list" class="leaderboard-list"></ul>
@@ -129,6 +318,34 @@
       <!-- Bottom-Right Minimap -->
       <div class="hud-panel minimap-panel">
         <canvas id="minimap-canvas" width="188" height="141"></canvas>
+      </div>
+
+      <!-- Spectator Controls Bar -->
+      <div id="spectator-bar" class="hud-panel spectator-bar" hidden>
+        <span id="spectator-label">SPECTATING: AUTO</span>
+        <button id="spec-prev-btn" class="mini-btn" type="button">PREV</button>
+        <button id="spec-next-btn" class="mini-btn" type="button">NEXT</button>
+        <button id="spec-free-btn" class="mini-btn" type="button">FREE CAM</button>
+      </div>
+
+      <!-- Mobile Touch Controls Overlay -->
+      <div id="mobile-controls" class="mobile-controls" hidden>
+        <div id="touch-move-zone" class="touch-joystick-zone left">
+          <div class="touch-joystick-base">
+            <div id="touch-move-knob" class="touch-joystick-knob"></div>
+          </div>
+        </div>
+        <div class="touch-right-cluster">
+          <div id="touch-aim-zone" class="touch-joystick-zone aim">
+            <div class="touch-joystick-base aim">
+              <div id="touch-aim-knob" class="touch-joystick-knob aim"></div>
+            </div>
+          </div>
+          <div class="touch-action-buttons">
+            <button id="touch-special-btn" class="touch-btn special" type="button">SURGE</button>
+            <button id="touch-attack-btn" class="touch-btn attack" type="button">FIRE</button>
+          </div>
+        </div>
       </div>
 
       <!-- Countdown Overlay -->
@@ -150,19 +367,27 @@
           <div id="match-end-badge" class="badge">ROUND COMPLETE</div>
           <h2 id="match-end-title" class="match-end-title">VICTORY</h2>
           <p id="match-end-subtitle" class="match-end-subtitle"></p>
+          <div id="match-highlights" class="match-highlights"></div>
+          <div id="rating-delta-banner" class="rating-delta-banner" hidden></div>
           <table class="standings-table">
             <thead>
               <tr>
                 <th>#</th>
                 <th>PILOT</th>
                 <th>CHASSIS</th>
-                <th>KILLS</th>
-                <th>DEATHS</th>
+                <th>K</th>
+                <th>D</th>
                 <th>DMG</th>
+                <th>ACC</th>
               </tr>
             </thead>
             <tbody id="standings-body"></tbody>
           </table>
+          <div class="match-end-actions">
+            <button id="rematch-btn" class="play-btn" type="button">REMATCH</button>
+            <button id="results-profile-btn" class="secondary-btn" type="button">PROFILE</button>
+            <button id="results-lobby-btn" class="leave-btn" type="button">RETURN TO LOBBY</button>
+          </div>
           <p id="next-round-timer" class="next-round-timer">Next round in 8s...</p>
         </div>
       </div>

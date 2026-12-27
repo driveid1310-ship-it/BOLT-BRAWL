@@ -1,8 +1,8 @@
 # BOLT BRAWL
 
-A fast-paced, top-down `.io`-style robot battle arena built with **TypeScript**, **HTML5 Canvas**, **Vite**, **Node.js**, **Express**, and **Socket.IO**.
+A competitive, authoritative top-down robot battle arena built with **TypeScript**, **HTML5 Canvas**, **Vite**, **Node.js**, **Express**, and **Socket.IO**.
 
-Players drive heavy mechanical combat robots in an industrial facility with realistic mass/momentum physics, articulated weapons, arena hazards, kinetic bumpers, procedural Web Audio SFX, 2-minute rounds, a live kill feed, and a minimap.
+Players pilot heavy mechanical combat robots across 4 industrial arenas in 4 game modes—with desktop & mobile touch controls, server-authoritative matchmaking, private rooms, competitive ranking, cosmetic progression, tactical bot AI, and live spectator mode.
 
 ---
 
@@ -13,110 +13,107 @@ Players drive heavy mechanical combat robots in an industrial facility with real
    npm install
    ```
 
-2. **Run client and server together (one command)**
+2. **Run client and server together**
    ```bash
    npm run dev
    ```
    - Client (Vite): `http://localhost:5173`
    - Server (Express + Socket.IO): `http://localhost:3001`
 
-3. **Open two browser tabs** at `http://localhost:5173`, enter different callsigns, pick your robots, and battle!
+3. **Run production build**
+   ```bash
+   npm run build
+   npm start
+   ```
 
 ---
 
-## Controls & Combat Mechanics
+## Phase 3 Features
 
-- **`W` `A` `S` `D`** — Drive (tread acceleration, momentum, and ground friction)
-- **Mouse** — Aim chassis / turret (governed by each robot's turning inertia)
-- **Left Click** — Primary weapon:
-  - **Vortex Spinner**: Momentum-driven titanium sawblade deals continuous contact damage; Left Click triggers an **Overdrive Surge** forward lunge.
-  - **Hydra Flipper**: Heavy armored tank (`1.65` mass); Left Click fires a pneumatic lifting wedge that launches opponents **airborne** into walls or hazards.
-  - **Rail-MK4 Shooter**: Lightweight agile striker (`0.9` mass); Left Click fires high-velocity electromagnetic rail slugs with physical recoil.
-- **Arena Hazards & Bumpers**:
-  - **Grinder Pits (Orange)** & **Plasma Vents (Cyan)**: Floor hazards that damage and spark any grounded robot pushed onto them (airborne bots fly over them).
-  - **Kinetic Bumper Posts**: Hydraulic pillars in the center pit that rebound colliding robots at high speed.
+### 1. Game Modes
+- **Classic Battle (`classic`)**: Free-for-all combat. First to 10 kills or highest score when the 2:00 timer expires wins.
+- **Team Battle (`team`)**: Red vs Blue squads with friendly-fire protection, team score tracking, and 15-kill / 2:30 victory rules.
+- **Survival (`survival`)**: Co-op / solo defense against escalating waves of tactical AI bots.
+- **King of the Arena (`king`)**: Contest and hold the central control zone to generate control points (first to 100 pts or 2:30 timer).
+
+### 2. Industrial Arenas
+- **Industrial Foundry (`foundry`)**: Classic L-bunkers, grinder pits, plasma vents, and kinetic bumpers.
+- **Abandoned Factory (`factory`)**: Assembly-line flanking corridors and twin central press blocks.
+- **Plasma Research Facility (`plasma_lab`)**: Long rail-slug sightlines and high-energy plasma vent matrix.
+- **Underground Combat Dome (`combat_dome`)**: Close-quarters octagonal bunker ring and dense kinetic bumper cluster.
+
+### 3. Mobile Gameplay & Touch Controls
+- Multi-touch virtual movement joystick with deadzone & exponential input smoothing.
+- Dedicated virtual aim pad, Fire button, and Surge/Special button.
+- Responsive HUD for portrait & landscape viewports + in-game pause/settings menu (`AUTO` / `ON` / `OFF` touch toggle).
+
+### 4. Multiplayer Matchmaking, Rooms & Spectators
+- **Quick Match**, **Public Matchmaking Queue** (with timeout bot-backfill), **Create Private Room** (6-character room code), and **Join / Spectate by Code**.
+- Lobby ready status, host mode/arena configuration, 3-second countdown, and **Reconnection Support** (20-second grace period with `reconnectToken`).
+- **Spectator Mode**: Follow individual players (`PREV`/`NEXT`) or pan freely with `FREE CAM` without affecting match simulation.
+
+### 5. Competitive Ranking, Profiles & Free Cosmetics
+- **8 Competitive Tiers**: Scrap, Bronze, Silver, Gold, Platinum, Diamond, Master, Grandmaster.
+- Server-authoritative Elo-based rating system with match validity checks and duplicate-reward prevention.
+- Persistent player profiles (`scrypt` salted password hashing + HMAC-SHA256 session tokens, match history, global leaderboard).
+- **100% Free Cosmetics**: Unlockable armor colors, chassis finishes, weapon visuals, badges, titles, and victory animations with zero combat stat advantages.
+
+---
+
+## Controls
+
+- **Desktop**: `W` `A` `S` `D` (Drive) • `Mouse` (Aim) • `Left Click` (Primary Attack / Surge) • `Esc` (Pause/Settings)
+- **Mobile**: Left Virtual Joystick (Drive) • Right Aim Pad (Aim) • `FIRE` / `SURGE` Buttons
 
 ---
 
 ## Folder Structure
 
 ```text
-├── package.json              # Root scripts (dev, build, start)
-├── tsconfig.base.json        # Shared TypeScript compiler settings
+├── package.json
+├── tsconfig.base.json
 ├── shared/
-│   ├── config.ts             # Speed, mass, acceleration, turnRate, damage, hazards & arena config
-│   └── types.ts              # Shared TypeScript interfaces for snapshots, inputs, match state
+│   ├── arenas.ts             # 4 industrial arena layouts, walls, hazards, bumpers & spawns
+│   ├── config.ts             # Game balance, physics, mode targets & robot stats
+│   ├── cosmetics.ts          # Free cosmetic catalog, unlock evaluation & sanitization
+│   ├── ranking.ts            # 8 competitive rank tiers & rating thresholds
+│   └── types.ts              # Shared TypeScript interfaces
 ├── server/
-│   ├── tsconfig.json
 │   └── src/
-│       ├── index.ts          # Express + Socket.IO server, static prod serving, 30 Hz loop
-│       ├── gameEngine.ts     # Authoritative physics, elastic collisions, hazards, match rounds
-│       ├── physics.ts        # Turning inertia, wall/bumper bounce, line-of-sight, safe spawns
-│       └── botAI.ts          # AI steering, hazard/wall avoidance, and target engagement
-└── client/
-    ├── index.html            # Lobby, tutorial modal, HUD, countdown, kill feed & match summary
-    ├── tsconfig.json
-    ├── vite.config.ts        # Vite config with /socket.io proxy to port 3001
-    └── src/
-        ├── main.ts           # Lobby UI, input capture, Socket.IO client, match loop
-        ├── renderer.ts       # Procedural Canvas robots, damage cracks, hazards, minimap
-        ├── interpolation.ts  # Snapshot buffer & smooth entity interpolation
-        ├── effects.ts        # Sparks, smoke, scrap, floor scorch/skid decals, screen shake
-        ├── audio.ts          # Procedural Web Audio synthesizer with mute & volume controls
-        └── styles.css        # Dark metal industrial theme & responsive menus
+│       ├── index.ts          # Express REST API, Socket.IO handlers, rate limits, 30 Hz loop
+│       ├── roomManager.ts    # Matchmaking queue, private/public rooms, reconnects
+│       ├── gameEngine.ts     # Authoritative 30 Hz simulation, 4 modes, spectators
+│       ├── botAI.ts          # Tactical AI (Spinner flank/surge, Flipper hazard launch, Shooter lead/kite)
+│       ├── physics.ts        # Substepped collisions, velocity cap, LOS & safe spawns
+│       ├── persistence.ts    # Scrypt auth, HMAC tokens & atomic JSON profile store
+│       └── ranking.ts        # Elo rating calculation & idempotent reward processor
+├── client/
+│   └── src/
+│       ├── main.ts           # Menus, lobbies, customization, profiles, spectator & game loop
+│       ├── mobileControls.ts # Multi-touch virtual joysticks & smoothing
+│       ├── renderer.ts       # Multi-arena Canvas renderer, cosmetics, KOTA zone & minimap
+│       ├── interpolation.ts  # Snapshot buffer & smooth interpolation
+│       ├── effects.ts        # Sparks, shockwaves, scorch decals & screen shake
+│       ├── audio.ts          # Procedural Web Audio synthesizer
+│       └── styles.css        # Industrial esports UI & mobile responsive styles
+└── tests/
+    ├── physics.test.ts
+    ├── balance.test.ts
+    ├── multiplayer_security.test.ts
+    └── phase3.test.ts
 ```
-
----
-
-## How the Design & Multiplayer Work
-
-### 1. Authoritative Physics & Fixed Tick Rate
-The server (`server/src/gameEngine.ts`) is the **single source of truth**:
-- Clients send only raw inputs (`up`, `down`, `left`, `right`, `aimAngle`, `attacking`).
-- Every input is validated and sanitized on the server (`sanitizeNickname`, `isValidRobotType`, finite `aimAngle` checks).
-- At **30 ticks per second**, the server integrates acceleration, mass-weighted elastic collisions, wall rebounds, turning inertia, projectiles, hazards, and round win conditions (`10` kills or `2:00` timer).
-
-### 2. Smooth Client Interpolation & Procedural Audio/Visuals
-- `SnapshotBuffer` (`client/src/interpolation.ts`) renders 90ms behind real time so 30 Hz server updates interpolate smoothly at 60+ FPS.
-- `ArenaRenderer` (`client/src/renderer.ts`) draws animated treads, spinning blades, hydraulic wedges, recoil barrels, armor damage cracks, and facility hazards purely with HTML5 Canvas shapes.
-- `SoundEngine` (`client/src/audio.ts`) synthesizes all engine hums, weapon shots, pneumatic hits, metal clangs, and explosions in real time via Web Audio API with mute/volume controls.
-
----
-
-## Free Deployment Steps (Render / Railway / Fly.io)
-
-Because the production Express server (`server/src/index.ts`) serves `client/dist` automatically when `NODE_ENV=production`, you can deploy the entire game as **one single Node.js service**:
-
-1. Push this repository to **GitHub**.
-2. Create a free **Web Service** on [Render](https://render.com) (or Railway / Fly.io) connected to your repo.
-3. Configure the service:
-   - **Build Command:** `npm install && npm run build`
-   - **Start Command:** `npm start`
-   - **Environment Variable:** `NODE_ENV=production`
-4. Deploy and share the public URL!
 
 ---
 
 ## Testing & Quality Assurance
 
-Run the automated test suite (physics unit tests, robot combat balance simulation, and 8-client multiplayer stress & security tests):
+Run TypeScript checks, production build, and tests:
 
 ```bash
-npm test
-```
-
-Run TypeScript typechecks and production build:
-
-```bash
-npx tsc -p client/tsconfig.json --noEmit
-npx tsc -p server/tsconfig.json --noEmit
+npx tsc --noEmit -p client/tsconfig.json
+npx tsc --noEmit -p server/tsconfig.json
 npm run build
+npx tsx tests/physics.test.ts
+npx tsx --tsconfig client/tsconfig.json tests/multiplayer_security.test.ts
+npx tsx --tsconfig client/tsconfig.json tests/phase3.test.ts
 ```
-
----
-
-## Known Limitations
-
-- **Desktop Controls**: Gameplay requires a keyboard (`WASD`) and mouse (aim + left click). While the HUD adapts to tablet and mobile viewports, touch joysticks are not included.
-- **No Persistent Accounts**: Scores and callsigns are session-based (only callsign & audio preferences are saved in `localStorage`).
-- **Single-Region Server**: Runs as a single authoritative Node.js arena instance (up to 8 concurrent human players).

@@ -1,11 +1,15 @@
+import { getArena } from '@shared/arenas';
+import { GAME_CONFIG, ROBOT_CONFIGS } from '@shared/config';
+import { ARMOR_COLOR_MAP, BADGE_ICONS, WEAPON_STYLES } from '@shared/cosmetics';
 import {
-  ARENA_BUMPERS,
-  ARENA_HAZARDS,
-  ARENA_WALLS,
-  GAME_CONFIG,
-  ROBOT_CONFIGS,
-} from '@shared/config';
-import { ProjectileSnapshot, RobotSnapshot, RobotType } from '@shared/types';
+  ArenaDefinition,
+  ArenaId,
+  CosmeticLoadout,
+  KotaState,
+  ProjectileSnapshot,
+  RobotSnapshot,
+  RobotType,
+} from '@shared/types';
 import { EffectsManager } from './effects';
 
 /**
@@ -23,12 +27,19 @@ export function drawRobotChassis(
     treadPhase?: number;
     hpRatio?: number;
     chargeRatio?: number;
+    cosmetics?: CosmeticLoadout;
   } = {}
 ): void {
   const cfg = ROBOT_CONFIGS[robotType];
   const r = cfg.radius;
-  const accent = options.hitFlash ? '#ffffff' : cfg.accentColor;
-  const bodyColor = options.hitFlash ? '#cbd5e1' : '#252f3f';
+  const armor = options.cosmetics?.armorColor
+    ? ARMOR_COLOR_MAP[options.cosmetics.armorColor] ?? ARMOR_COLOR_MAP.gunmetal
+    : ARMOR_COLOR_MAP.gunmetal;
+  const weaponGlow = options.cosmetics?.weaponStyle
+    ? WEAPON_STYLES[options.cosmetics.weaponStyle]?.glow ?? null
+    : null;
+  const accent = options.hitFlash ? '#ffffff' : weaponGlow ?? cfg.accentColor;
+  const bodyColor = options.hitFlash ? '#cbd5e1' : armor.body;
   const darkMetal = '#121720';
   const treadPhase = options.treadPhase ?? 0;
   const hpRatio = options.hpRatio ?? 1;
@@ -256,7 +267,11 @@ export function drawRobotChassis(
   }
 }
 
-export function drawRobotPreview(canvas: HTMLCanvasElement, robotType: RobotType): void {
+export function drawRobotPreview(
+  canvas: HTMLCanvasElement,
+  robotType: RobotType,
+  cosmetics?: CosmeticLoadout
+): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -264,7 +279,7 @@ export function drawRobotPreview(canvas: HTMLCanvasElement, robotType: RobotType
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.scale(0.52, 0.52);
   ctx.rotate(-Math.PI / 6);
-  drawRobotChassis(ctx, robotType, 0);
+  drawRobotChassis(ctx, robotType, 0, { cosmetics });
   ctx.restore();
 }
 
@@ -273,6 +288,10 @@ export class ArenaRenderer {
   private cameraY = GAME_CONFIG.ARENA_HEIGHT / 2;
   private cameraZoom = 1;
   private treadPhases = new Map<string, number>();
+
+  public getCameraPosition(): { x: number; y: number } {
+    return { x: this.cameraX, y: this.cameraY };
+  }
 
   public render(
     ctx: CanvasRenderingContext2D,
@@ -283,19 +302,27 @@ export class ArenaRenderer {
     localPlayerId: string | null,
     effects: EffectsManager,
     serverNow: number,
-    dtSec: number
+    dtSec: number,
+    arenaId: ArenaId = 'foundry',
+    kota?: KotaState,
+    spectatorCamera?: { followId: string | null; freeX: number; freeY: number; isFree: boolean }
   ): void {
-    const localPlayer = robots.find((r) => r.id === localPlayerId);
+    const arena = getArena(arenaId);
+    const focusId = spectatorCamera && !spectatorCamera.isFree ? spectatorCamera.followId : localPlayerId;
+    const focusRobot = focusId ? robots.find((r) => r.id === focusId) : undefined;
     let targetZoom = 1;
 
-    if (localPlayer) {
-      // Smooth camera follow with subtle velocity lookahead
-      const leadX = localPlayer.x + localPlayer.vx * 0.14;
-      const leadY = localPlayer.y + localPlayer.vy * 0.14;
+    if (spectatorCamera?.isFree) {
+      this.cameraX += (spectatorCamera.freeX - this.cameraX) * 0.25;
+      this.cameraY += (spectatorCamera.freeY - this.cameraY) * 0.25;
+      targetZoom = 0.85;
+    } else if (focusRobot) {
+      const leadX = focusRobot.x + focusRobot.vx * 0.14;
+      const leadY = focusRobot.y + focusRobot.vy * 0.14;
       this.cameraX += (leadX - this.cameraX) * 0.15;
       this.cameraY += (leadY - this.cameraY) * 0.15;
 
-      const spd = Math.hypot(localPlayer.vx, localPlayer.vy);
+      const spd = Math.hypot(focusRobot.vx, focusRobot.vy);
       targetZoom = Math.max(0.9, 1 - (spd / 900) * 0.08);
     }
 
@@ -315,13 +342,16 @@ export class ArenaRenderer {
     ctx.translate(-camLeft, -camTop);
 
     const clientNow = performance.now();
-    this.drawFloor(ctx, camLeft, camTop, viewW, viewH, clientNow);
+    this.drawFloor(ctx, camLeft, camTop, viewW, viewH, clientNow, arena);
+    if (kota) {
+      this.drawKotaZone(ctx, kota, clientNow);
+    }
     effects.renderDecals(ctx);
-    this.drawHazards(ctx, clientNow);
-    this.drawBumpers(ctx, clientNow);
-    this.drawWalls(ctx);
+    this.drawHazards(ctx, clientNow, arena);
+    this.drawBumpers(ctx, clientNow, arena);
+    this.drawWalls(ctx, arena);
     this.drawProjectiles(ctx, projectiles);
-    this.drawRobots(ctx, robots, localPlayerId, serverNow, clientNow, dtSec);
+    this.drawRobots(ctx, robots, focusId ?? null, serverNow, clientNow, dtSec);
     effects.render(ctx);
 
     ctx.restore();
@@ -333,12 +363,13 @@ export class ArenaRenderer {
     camTop: number,
     viewW: number,
     viewH: number,
-    clientNow: number
+    clientNow: number,
+    arena: ArenaDefinition
   ): void {
-    const w = GAME_CONFIG.ARENA_WIDTH;
-    const h = GAME_CONFIG.ARENA_HEIGHT;
+    const w = arena.width;
+    const h = arena.height;
 
-    ctx.fillStyle = '#11151e';
+    ctx.fillStyle = arena.theme.floorColor;
     ctx.fillRect(0, 0, w, h);
 
     // Industrial steel floor plates
@@ -348,7 +379,7 @@ export class ArenaRenderer {
     const startY = Math.max(0, Math.floor(camTop / gridSize) * gridSize);
     const endY = Math.min(h, camTop + viewH + gridSize);
 
-    ctx.strokeStyle = '#1a2130';
+    ctx.strokeStyle = arena.theme.gridColor;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     for (let x = startX; x <= endX; x += gridSize) {
@@ -390,13 +421,13 @@ export class ArenaRenderer {
     }
 
     // Center pit markings
-    ctx.strokeStyle = 'rgba(255, 123, 0, 0.16)';
+    ctx.strokeStyle = `${arena.theme.accentColor}2a`;
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.arc(w / 2, h / 2, 185, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255, 123, 0, 0.08)';
+    ctx.strokeStyle = `${arena.theme.accentColor}16`;
     ctx.lineWidth = 2;
     ctx.setLineDash([16, 12]);
     ctx.beginPath();
@@ -412,13 +443,70 @@ export class ArenaRenderer {
     ctx.fillRect(0, 0, t, h);
     ctx.fillRect(w - t, 0, t, h);
 
-    ctx.strokeStyle = '#ff7b00';
+    ctx.strokeStyle = arena.theme.accentColor;
     ctx.lineWidth = 3;
     ctx.strokeRect(t, t, w - t * 2, h - t * 2);
   }
 
-  private drawHazards(ctx: CanvasRenderingContext2D, clientNow: number): void {
-    for (const haz of ARENA_HAZARDS) {
+  private drawKotaZone(
+    ctx: CanvasRenderingContext2D,
+    kota: KotaState,
+    clientNow: number
+  ): void {
+    const pulse = 0.7 + 0.3 * Math.sin(clientNow * 0.006);
+    const zoneColor = kota.contested
+      ? '#facc15'
+      : kota.controllerTeam === 'red'
+      ? '#ef4444'
+      : kota.controllerTeam === 'blue'
+      ? '#38bdf8'
+      : kota.controllerId
+      ? '#22c55e'
+      : '#94a3b8';
+
+    ctx.save();
+    ctx.translate(kota.x, kota.y);
+
+    ctx.fillStyle = `${zoneColor}1a`;
+    ctx.beginPath();
+    ctx.arc(0, 0, kota.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = zoneColor;
+    ctx.globalAlpha = pulse;
+    ctx.lineWidth = 4;
+    ctx.setLineDash([18, 10]);
+    ctx.beginPath();
+    ctx.arc(0, 0, kota.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (kota.progress > 0) {
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(0, 0, kota.radius - 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * kota.progress);
+      ctx.stroke();
+    }
+
+    ctx.globalAlpha = 0.75;
+    ctx.font = '800 14px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = zoneColor;
+    ctx.fillText(
+      kota.contested ? 'CONTESTED' : kota.controllerId ? 'CONTROLLED' : 'CONTROL ZONE',
+      0,
+      -kota.radius + 26
+    );
+    ctx.restore();
+  }
+
+  private drawHazards(
+    ctx: CanvasRenderingContext2D,
+    clientNow: number,
+    arena: ArenaDefinition
+  ): void {
+    for (const haz of arena.hazards) {
       const isPlasma = haz.kind === 'plasma_vent';
       const color = isPlasma ? '#38bdf8' : '#f97316';
       const pulse = 0.65 + 0.35 * Math.sin(clientNow * 0.006);
@@ -458,9 +546,13 @@ export class ArenaRenderer {
     }
   }
 
-  private drawBumpers(ctx: CanvasRenderingContext2D, clientNow: number): void {
+  private drawBumpers(
+    ctx: CanvasRenderingContext2D,
+    clientNow: number,
+    arena: ArenaDefinition
+  ): void {
     const pulse = 0.75 + 0.25 * Math.sin(clientNow * 0.005);
-    for (const bmp of ARENA_BUMPERS) {
+    for (const bmp of arena.bumpers) {
       ctx.save();
       ctx.translate(bmp.x, bmp.y);
 
@@ -487,15 +579,15 @@ export class ArenaRenderer {
     }
   }
 
-  private drawWalls(ctx: CanvasRenderingContext2D): void {
-    for (const wall of ARENA_WALLS) {
+  private drawWalls(ctx: CanvasRenderingContext2D, arena: ArenaDefinition): void {
+    for (const wall of arena.walls) {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
       ctx.fillRect(wall.x + 7, wall.y + 9, wall.width, wall.height);
 
-      ctx.fillStyle = '#212834';
+      ctx.fillStyle = arena.theme.wallFill;
       ctx.fillRect(wall.x, wall.y, wall.width, wall.height);
 
-      ctx.strokeStyle = '#3c485e';
+      ctx.strokeStyle = arena.theme.wallStroke;
       ctx.lineWidth = 2;
       ctx.strokeRect(wall.x + 1, wall.y + 1, wall.width - 2, wall.height - 2);
 
@@ -597,8 +689,15 @@ export class ArenaRenderer {
       );
       ctx.fill();
 
-      // Local player indicator ring
-      if (r.id === localPlayerId) {
+      // Team ring or Local player indicator ring
+      if (r.team === 'red' || r.team === 'blue') {
+        ctx.strokeStyle =
+          r.team === 'red' ? 'rgba(239, 68, 68, 0.7)' : 'rgba(56, 189, 248, 0.7)';
+        ctx.lineWidth = r.id === localPlayerId ? 3.5 : 2;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, cfg.radius + 11, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (r.id === localPlayerId) {
         ctx.strokeStyle = 'rgba(255, 123, 0, 0.45)';
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -621,6 +720,7 @@ export class ArenaRenderer {
         treadPhase: nextPhase,
         hpRatio: r.health / r.maxHealth,
         chargeRatio,
+        cosmetics: r.cosmetics,
       });
       ctx.restore();
 
@@ -630,10 +730,20 @@ export class ArenaRenderer {
       const barX = r.x - barW / 2;
       const barY = r.y - cfg.radius - 24 - r.airborne * 12;
 
+      const badgeSym = r.cosmetics?.badge ? BADGE_ICONS[r.cosmetics.badge]?.symbol ?? '' : '';
+      const label = badgeSym ? `${badgeSym} ${r.nickname}` : r.nickname;
+
       ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = r.id === localPlayerId ? '#ff942e' : '#e2e8f0';
-      ctx.fillText(r.nickname, r.x, barY - 6);
+      ctx.fillStyle =
+        r.id === localPlayerId
+          ? '#ff942e'
+          : r.team === 'red'
+          ? '#fca5a5'
+          : r.team === 'blue'
+          ? '#7dd3fc'
+          : '#e2e8f0';
+      ctx.fillText(label, r.x, barY - 6);
 
       ctx.fillStyle = '#0b0e14';
       ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
@@ -652,17 +762,19 @@ export class ArenaRenderer {
     robots: RobotSnapshot[],
     localPlayerId: string | null,
     viewW: number,
-    viewH: number
+    viewH: number,
+    arenaId: ArenaId = 'foundry'
   ): void {
-    const scaleX = width / GAME_CONFIG.ARENA_WIDTH;
-    const scaleY = height / GAME_CONFIG.ARENA_HEIGHT;
+    const arena = getArena(arenaId);
+    const scaleX = width / arena.width;
+    const scaleY = height / arena.height;
 
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = '#0c1017';
     ctx.fillRect(0, 0, width, height);
 
     // Hazards
-    for (const haz of ARENA_HAZARDS) {
+    for (const haz of arena.hazards) {
       ctx.fillStyle =
         haz.kind === 'plasma_vent'
           ? 'rgba(56, 189, 248, 0.35)'
@@ -674,7 +786,7 @@ export class ArenaRenderer {
 
     // Walls
     ctx.fillStyle = '#334155';
-    for (const wall of ARENA_WALLS) {
+    for (const wall of arena.walls) {
       ctx.fillRect(
         wall.x * scaleX,
         wall.y * scaleY,
